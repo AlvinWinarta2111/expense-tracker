@@ -109,14 +109,15 @@ def render(current_user: str):
             paper_bgcolor=SURFACE,
             font=dict(color=TEXT, family="Inter"),
             margin=dict(l=0, r=90, t=10, b=10),
-            xaxis=dict(showgrid=True, gridcolor=BORDER, zeroline=False, title=None),
-            yaxis=dict(showgrid=False, title=None),
+            xaxis=dict(showgrid=True, gridcolor=BORDER, zeroline=False, title=None, fixedrange=True),
+            yaxis=dict(showgrid=False, title=None, fixedrange=True),
             height=320,
             hoverlabel=dict(bgcolor=TEXT, font_color="#0D0E10"),
             showlegend=False,
             separators=separators,
+            dragmode=False,
         )
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
     st.subheader("Trend across months")
     trend = (
@@ -161,13 +162,14 @@ def render(current_user: str):
         paper_bgcolor=SURFACE,
         font=dict(color=TEXT, family="Inter"),
         margin=dict(l=0, r=0, t=10, b=10),
-        xaxis=dict(showgrid=False, title=None),
-        yaxis=dict(showgrid=True, gridcolor=BORDER, title=None),
+        xaxis=dict(showgrid=False, title=None, fixedrange=True),
+        yaxis=dict(showgrid=True, gridcolor=BORDER, title=None, fixedrange=True),
         legend=dict(orientation="h", y=1.15, font=dict(color=TEXT_MUTED)),
         hoverlabel=dict(bgcolor=TEXT, font_color="#0D0E10"),
         separators=separators,
+        dragmode=False,
     )
-    st.plotly_chart(fig2, use_container_width=True)
+    st.plotly_chart(fig2, use_container_width=True, config={"displayModeBar": False})
 
     st.subheader("All entries this month")
 
