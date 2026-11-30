@@ -38,7 +38,13 @@ insert into public.categories (name, is_income, color, archived, sort_order, kin
   ('Cashback', false, '#1F5A45', true, 901, 'cashback')
 on conflict (name) do update set kind = excluded.kind, archived = true;
 
--- 4) Only if Row Level Security is ON for your entries table:
+-- 4) Let the app's key use the new table. Since 2026, Supabase no longer grants new tables
+--    in "public" to the API roles automatically; without this you get
+--    "permission denied for table accounts".
+grant select, insert, update, delete on table public.accounts to anon;
+grant usage, select on all sequences in schema public to anon;
+
+-- 5) Only if Row Level Security is ON for your entries table:
 --    give accounts the same policy you gave entries. Example (adjust to match yours):
 -- alter table public.accounts enable row level security;
 -- create policy "app access" on public.accounts for all to anon using (true) with check (true);
