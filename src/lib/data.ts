@@ -64,7 +64,11 @@ type RawEntry = {
 
 const PAGE = 1000; // Supabase returns at most 1000 rows per request, so page through.
 
-export async function getEntries(userId: string, accounts: Account[] = []): Promise<Entry[]> {
+/**
+ * Pass the accounts list, or the still-pending getAccounts() promise so both queries run at the same time
+ * (account names are only needed after the rows arrive).
+ */
+export async function getEntries(userId: string, accounts: Account[] | Promise<AccountsState> = []): Promise<Entry[]> {
   const rows: RawEntry[] = [];
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await supabase()
@@ -79,7 +83,8 @@ export async function getEntries(userId: string, accounts: Account[] = []): Prom
     if (!data || data.length < PAGE) break;
   }
 
-  const accountName = new Map(accounts.map((a) => [a.id, a.name]));
+  const accountList = Array.isArray(accounts) ? accounts : (await accounts).accounts;
+  const accountName = new Map(accountList.map((a) => [a.id, a.name]));
   let running = 0;
   return rows.map((r) => {
     const amount = Number(r.amount);

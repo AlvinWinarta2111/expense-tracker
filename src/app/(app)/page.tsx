@@ -30,11 +30,12 @@ export default async function OverviewPage() {
   let categoryInfo = new Map<number, { name: string; color: string }>();
   try {
     await catchUpRecurring(user);
-    const [acc, budgets, categories] = await Promise.all([getAccounts(user), getBudgets(user), getCategories()]);
+    const accountsP = getAccounts(user);
+    const [acc, ent, budgets, categories] = await Promise.all([accountsP, getEntries(user, accountsP), getBudgets(user), getCategories()]);
     accounts = acc;
+    entries = ent;
     budgetOf = new Map(budgets.budgets.map((b) => [b.category_id, b.amount]));
     categoryInfo = new Map(categories.map((c) => [c.id, { name: c.name, color: c.color }]));
-    entries = await getEntries(user, accounts.accounts);
   } catch (e) {
     return <>{header}<DataError message={(e as Error).message} /></>;
   }

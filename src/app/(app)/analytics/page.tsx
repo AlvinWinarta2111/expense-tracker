@@ -16,8 +16,8 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pr
   let data;
   try {
     await catchUpRecurring(user);
-    const [accounts, categories] = await Promise.all([getAccounts(user), getCategories()]);
-    const entries = await getEntries(user, accounts.accounts);
+    const accountsP = getAccounts(user);
+    const [accounts, entries, categories] = await Promise.all([accountsP, getEntries(user, accountsP), getCategories()]);
     data = { entries, categories, accounts };
   } catch (e) {
     return <><PageHeader eyebrow="Ledger · Analytics" title="Spending, month by month." /><DataError message={(e as Error).message} /></>;

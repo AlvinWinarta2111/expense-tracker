@@ -426,7 +426,7 @@ export async function createRecurringAction(_prev: ActionResult | null, form: Fo
       payment_method: b.pm,
       last_run_month: passed && !addNow ? month : null,
     });
-    if (addNow) await runRecurring(user);
+    await runRecurring(user); // adds it now if it's due today (or "add this month" was ticked)
   } catch (e) {
     return fail((e as Error).message);
   }
@@ -438,6 +438,7 @@ export async function toggleRecurringAction(id: number, active: boolean): Promis
   const user = await requireUser();
   try {
     await updateRecurring(user, id, { active });
+    if (active) await runRecurring(user); // a resumed rule that's already due is added right away
   } catch (e) {
     return fail((e as Error).message);
   }

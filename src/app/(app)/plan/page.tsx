@@ -20,8 +20,8 @@ export default async function PlanPage() {
   let data;
   try {
     await catchUpRecurring(user);
-    const [categories, accounts, budgets, recurring] = await Promise.all([getCategories(), getAccounts(user), getBudgets(user), getRecurring(user)]);
-    const entries = await getEntries(user, accounts.accounts);
+    const accountsP = getAccounts(user);
+    const [categories, accounts, entries, budgets, recurring] = await Promise.all([getCategories(), accountsP, getEntries(user, accountsP), getBudgets(user), getRecurring(user)]);
     data = { categories, accounts, budgets, recurring, entries };
   } catch (e) {
     return <>{header}<DataError message={(e as Error).message} /></>;

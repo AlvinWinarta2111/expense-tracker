@@ -139,10 +139,18 @@ export async function runRecurring(userId?: string): Promise<number> {
   return added;
 }
 
-/** Page-load catch-up (once per request). Never breaks the page. */
+/**
+ * Page-load catch-up. Runs at most once per user per day on each server instance, so normal navigation
+ * costs no extra database trip. The daily cron and the recurring actions also run it. Never breaks the page.
+ */
+const lastCatchUp = new Map<string, string>();
 export const catchUpRecurring = cache(async (userId: string) => {
+  const today = todayISO();
+  if (lastCatchUp.get(userId) === today) return 0;
   try {
-    return await runRecurring(userId);
+    const added = await runRecurring(userId);
+    lastCatchUp.set(userId, today);
+    return added;
   } catch (e) {
     console.error("recurring catch-up failed:", (e as Error).message);
     return 0;

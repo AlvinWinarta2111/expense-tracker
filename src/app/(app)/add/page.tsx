@@ -9,8 +9,8 @@ export default async function AddPage() {
   const header = <PageHeader eyebrow="Ledger · New entry" title="Log an expense or income." intro="Log bills at full price. Cashback and points go into their own wallet so nothing gets lost." />;
 
   try {
-    const [categories, accounts] = await Promise.all([getCategories(), getAccounts(user)]);
-    const entries = await getEntries(user, accounts.accounts);
+    const accountsP = getAccounts(user);
+    const [categories, accounts, entries] = await Promise.all([getCategories(), accountsP, getEntries(user, accountsP)]);
     const balance = entries.reduce((s, e) => s + e.amount, 0);
     return (
       <>

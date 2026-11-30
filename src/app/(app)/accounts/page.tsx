@@ -20,8 +20,8 @@ export default async function AccountsPage() {
   let data;
   try {
     await catchUpRecurring(user);
-    const [accounts, categories] = await Promise.all([getAccounts(user), getCategories()]);
-    const entries = await getEntries(user, accounts.accounts);
+    const accountsP = getAccounts(user);
+    const [accounts, entries, categories] = await Promise.all([accountsP, getEntries(user, accountsP), getCategories()]);
     data = { accounts, entries, feeCategories: categories.filter((c) => !c.is_income) };
   } catch (e) {
     return <>{header}<DataError message={(e as Error).message} /></>;
