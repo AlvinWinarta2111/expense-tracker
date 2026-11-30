@@ -11,6 +11,7 @@ import {
   getSystemCategories,
   insertAccount,
   insertEntries,
+  unassignedBalance,
   updateAccount,
   updateEntry,
   type EntryRow,
@@ -243,9 +244,23 @@ export async function createAccountAction(_prev: ActionResult | null, form: Form
   try {
     const created = await insertAccount(user, name, kind, acc.accounts.length);
     if (start) {
-      // Starting balance is moved out of "Unassigned", so the overall balance doesn't change.
-      const rows = await transferRows(user, { from: null, to: created.id, amount: start, date, item: `Starting balance · ${name}`, note: "" });
-      if (typeof rows === "string") return fail(rows);
+      // Older entries without an account ("Unassigned") are used first, so they aren't counted twice.
+      // Whatever is left is an opening balance: it raises the total but isn't income.
+      const available = Math.max(await unassignedBalance(user), 0);
+      const fromUnassigned = start > 0 ? Math.min(start, available) : 0;
+      const opening = start - fromUnassigned;
+      const item = `Starting balance · ${name}`;
+      const rows: EntryRow[] = [];
+      if (fromUnassigned > 0) {
+        const moved = await transferRows(user, { from: null, to: created.id, amount: fromUnassigned, date, item, note: "" });
+        if (typeof moved === "string") return fail(moved);
+        rows.push(...moved);
+      }
+      if (opening !== 0) {
+        const { transfer } = await getSystemCategories();
+        if (!transfer) return fail("Transfer category is missing. Run the accounts migration first.");
+        rows.push({ item, entry_date: date, category_id: transfer.id, amount: opening, note: "opening balance", payment_method: null, account_id: created.id, link_id: randomUUID() });
+      }
       await insertEntries(user, rows);
     }
   } catch (e) {

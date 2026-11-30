@@ -179,6 +179,13 @@ export async function accountBalance(userId: string, accountId: number): Promise
   return (data ?? []).reduce((s: number, r: { amount: number | string }) => s + Number(r.amount), 0);
 }
 
+/** Sum of entries with no account (logged before accounts existed). */
+export async function unassignedBalance(userId: string): Promise<number> {
+  const { data, error } = await supabase().from("entries").select("amount").eq("user_id", userId).is("account_id", null);
+  if (error) throw new Error(error.message);
+  return (data ?? []).reduce((s: number, r: { amount: number | string }) => s + Number(r.amount), 0);
+}
+
 /** "Today" in the app's timezone (Vercel servers run in UTC). */
 export function todayISO(): string {
   const tz = process.env.APP_TIMEZONE || "Asia/Jakarta";

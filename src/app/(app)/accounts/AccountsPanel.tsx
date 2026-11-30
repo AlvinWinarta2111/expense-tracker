@@ -210,7 +210,7 @@ function NewAccountModal({ user, today, onClose, onDone }: { user: string; today
           </label>
         </div>
         <p className="form-hint">
-          The starting balance is moved out of &quot;Unassigned&quot; (your older entries), so your total doesn&apos;t change and it isn&apos;t counted as income.
+          The starting balance isn&apos;t counted as income. If you have older entries without an account (&quot;Unassigned&quot;), it&apos;s taken from those first so nothing is counted twice.
           {kind === "points" ? ` Points are counted 1 point = ${symbol} 1.` : ""}
         </p>
         <ErrorLine state={state} />

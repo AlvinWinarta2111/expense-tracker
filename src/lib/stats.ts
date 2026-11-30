@@ -68,8 +68,13 @@ export type AccountBalance = {
 export function accountBalances(entries: Entry[], accounts: Account[], month: string): { rows: AccountBalance[]; unassigned: AccountBalance } {
   const byId = new Map<number, AccountBalance>(accounts.map((a) => [a.id, { account: a, balance: 0, monthIn: 0, monthOut: 0, count: 0 }]));
   const unassigned: AccountBalance = { account: null, balance: 0, monthIn: 0, monthOut: 0, count: 0 };
-  // Transfers out of "Unassigned" are starting balances / allocations, not real money moving this month.
-  const allocations = new Set(entries.filter((e) => e.kind === "transfer" && e.account_id === null && e.link_id).map((e) => e.link_id));
+  // Starting balances aren't real money moving this month: either a transfer out of "Unassigned",
+  // or a one-legged opening balance (a transfer row with no other side).
+  const legs = new Map<string, number>();
+  for (const e of entries) if (e.kind === "transfer" && e.link_id) legs.set(e.link_id, (legs.get(e.link_id) ?? 0) + 1);
+  const allocations = new Set(
+    entries.filter((e) => e.kind === "transfer" && e.link_id && (e.account_id === null || legs.get(e.link_id) === 1)).map((e) => e.link_id),
+  );
   for (const e of entries) {
     // Archived accounts can only be archived at zero balance, so their history is skipped here.
     if (e.account_id !== null && !byId.has(e.account_id)) continue;

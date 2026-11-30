@@ -26,12 +26,12 @@ How money is recorded:
 | Bill Rp 100.000, paid from BCA, earned Rp 5.000 Shopee Koin | BCA −100.000 (Shopping) · Shopee Koin +5.000 (Cashback) |
 | Same bill, but Rp 10.000 of it paid with Shopee Koin | BCA −90.000 · Shopee Koin −10.000 (both Shopping) · Shopee Koin +5.000 (Cashback) |
 | Top up GoPay Rp 200.000 from BCA | BCA −200.000 · GoPay +200.000 (Transfer) |
-| New account with a starting balance | Unassigned −x · new account +x (Transfer) |
+| New account with a starting balance | new account +x (opening balance, not income). If older entries without an account exist, it's taken from "Unassigned" first |
 
 - **Spent** = full bill price (including the part paid with points). **Cashback** is shown on its own. **Saved** = income − spent + cashback, which is the same result as the old "bill minus cashback" method.
 - Transfers are excluded from income and spending.
 - Rows that belong together share a `link_id`. Deleting one deletes the others, so balances stay correct.
-- **Unassigned** = entries logged before accounts existed. When you add each account with its real balance, it's moved out of Unassigned, so your total doesn't jump.
+- **Unassigned** = entries logged before accounts existed. A new account's starting balance uses that money first, so nothing is counted twice; anything beyond it is added as an opening balance.
 - Points are counted 1 point = 1 currency unit (true for Shopee Koin, GoPay Coins and OVO Points).
 - An account can only be archived once its balance is 0.
 
