@@ -1,4 +1,14 @@
-.venv/
-__pycache__/
+node_modules/
+.next/
+out/
+.env
+.env*.local
+.vercel
+*.tsbuildinfo
+next-env.d.ts
+
+# Left over from the Streamlit version: never commit these (repo is public)
 .streamlit/secrets.toml
 *.xlsx
+.venv/
+__pycache__/

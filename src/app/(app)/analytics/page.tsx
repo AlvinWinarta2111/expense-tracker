@@ -1,0 +1,77 @@
+import { Coins, PiggyBank, TrendingDown, Wallet } from "lucide-react";
+import { requireUser } from "@/lib/auth";
+import { getAccounts, getCategories, getEntries, todayISO } from "@/lib/data";
+import { formatCurrency, monthLabel } from "@/lib/format";
+import { allMonths, monthStats, monthlyTrend, spendingByCategory } from "@/lib/stats";
+import { DataError, EmptyState, MetricCard, PageHeader } from "@/components/ui";
+import { CategoryChart, TrendChart } from "@/components/charts";
+import { MonthPicker } from "./MonthPicker";
+import { EntriesTable } from "./EntriesTable";
+
+export default async function AnalyticsPage({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
+  const user = await requireUser();
+  const { month: requested } = await searchParams;
+
+  let data;
+  try {
+    const [accounts, categories] = await Promise.all([getAccounts(user), getCategories()]);
+    const entries = await getEntries(user, accounts.accounts);
+    data = { entries, categories, accounts };
+  } catch (e) {
+    return <><PageHeader eyebrow="Ledger · Analytics" title="Spending, month by month." /><DataError message={(e as Error).message} /></>;
+  }
+  const { entries, categories, accounts } = data;
+
+  if (!entries.length) {
+    return <><PageHeader eyebrow="Ledger · Analytics" title="Spending, month by month." /><EmptyState title="Nothing to analyse yet" body="Add a few entries and the charts appear here." /></>;
+  }
+
+  const months = allMonths(entries);
+  const month = requested && months.includes(requested) ? requested : months[0];
+  const stats = monthStats(entries, month);
+  const cats = spendingByCategory(entries, month);
+  const trend = monthlyTrend(entries);
+  const monthEntries = entries.filter((e) => e.month === month);
+
+  return (
+    <>
+      <PageHeader
+        eyebrow={`Ledger · Analytics · ${monthLabel(month)}`}
+        title="Spending, month by month."
+        intro="Pick a month to see where it went, then search, edit or tidy the entries."
+        actions={<MonthPicker months={months} value={month} />}
+      />
+
+      <section className="metric-strip">
+        <MetricCard tone="green" icon={<Wallet size={16} />} label="Income" value={formatCurrency(stats.income, user)} />
+        <MetricCard tone="maroon" icon={<TrendingDown size={16} />} label="Spent" value={formatCurrency(stats.spent, user)} />
+        {accounts.ready && <MetricCard tone="amber" icon={<Coins size={16} />} label="Cashback & points" value={formatCurrency(stats.cashback, user)} />}
+        <MetricCard tone="sage" icon={<PiggyBank size={16} />} label="Saved" value={formatCurrency(stats.saved, user)} />
+      </section>
+
+      <div className="workspace-grid">
+        <section className="panel">
+          <div className="panel-heading">
+            <div>
+              <div className="section-kicker">{monthLabel(month)}</div>
+              <h2>Spending by category</h2>
+            </div>
+            <span className="count-label">{cats.length} categories</span>
+          </div>
+          {cats.length ? <CategoryChart data={cats} user={user} /> : <p className="panel-body muted" style={{ fontSize: 12 }}>No spending in this month.</p>}
+        </section>
+        <section className="panel">
+          <div className="panel-heading">
+            <div>
+              <div className="section-kicker">All months</div>
+              <h2>Trend across months</h2>
+            </div>
+          </div>
+          <TrendChart data={trend} user={user} variant="line" height={Math.max(220, cats.length * 44 - 20)} />
+        </section>
+      </div>
+
+      <EntriesTable key={month} user={user} month={month} entries={monthEntries} categories={categories} accounts={accounts} today={todayISO()} />
+    </>
+  );
+}

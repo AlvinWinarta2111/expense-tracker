@@ -1,0 +1,68 @@
+# EMS — Expense Monitoring System (Vercel edition)
+
+This is the Next.js version of the Streamlit expense tracker, styled after the Task Management Team app. It uses the same Supabase tables (`entries` and `categories`), the same accounts and the same calculations.
+
+| Streamlit | This app |
+|---|---|
+| Login with `[users]` in `secrets.toml` | Login with `APP_USERS` env var, signed httpOnly cookie |
+| Home tab | **Overview**: balance, this month vs last month, 6-month chart, category split, recent entries |
+| Analytics tab | **Analytics**: month picker, category bars, trend line, filterable table with edit and multi-delete |
+| Add expense tab | **Add entry**: same fields, including Card/Cash for the `jpy` account, plus account, cashback and points |
+| (new) | **Accounts**: balance per bank, e-wallet, cash, points wallet and credit card/PayLater; transfers between them |
+| GitHub Actions keep-alive | Daily Vercel cron at `/api/keep-alive` that pings Supabase |
+
+All Supabase calls run on the server (Server Components and Server Actions). The key is never sent to the browser.
+
+## Accounts, transfers, cashback & points
+
+**One-time database update:** open Supabase → SQL Editor, paste `supabase/migrations/001_accounts_cashback.sql`, and press Run.
+It only adds things (an `accounts` table, two nullable columns on `entries`, and hidden Transfer/Cashback categories), so the Streamlit app keeps working. If RLS is on for `entries`, give `accounts` the same policy (see the comment at the bottom of the file).
+Until you run it, the app keeps working without accounts and the Accounts page shows this instruction.
+
+How money is recorded:
+
+| You do | Rows saved |
+|---|---|
+| Bill Rp 100.000, paid from BCA, earned Rp 5.000 Shopee Koin | BCA −100.000 (Shopping) · Shopee Koin +5.000 (Cashback) |
+| Same bill, but Rp 10.000 of it paid with Shopee Koin | BCA −90.000 · Shopee Koin −10.000 (both Shopping) · Shopee Koin +5.000 (Cashback) |
+| Top up GoPay Rp 200.000 from BCA | BCA −200.000 · GoPay +200.000 (Transfer) |
+| New account with a starting balance | Unassigned −x · new account +x (Transfer) |
+
+- **Spent** = full bill price (including the part paid with points). **Cashback** is shown on its own. **Saved** = income − spent + cashback, which is the same result as the old "bill minus cashback" method.
+- Transfers are excluded from income and spending.
+- Rows that belong together share a `link_id`. Deleting one deletes the others, so balances stay correct.
+- **Unassigned** = entries logged before accounts existed. When you add each account with its real balance, it's moved out of Unassigned, so your total doesn't jump.
+- Points are counted 1 point = 1 currency unit (true for Shopee Koin, GoPay Coins and OVO Points).
+- An account can only be archived once its balance is 0.
+
+## Deploy to Vercel
+
+1. Push this folder to a new GitHub repo. `.env.local` is git-ignored.
+2. On vercel.com, go to **Add New → Project**, import the repo, and keep the Framework preset (Next.js).
+3. Before the first deploy, add these under **Environment Variables**:
+
+| Name | Value |
+|---|---|
+| `SUPABASE_URL` | same as in `secrets.toml` |
+| `SUPABASE_KEY` | same as in `secrets.toml` |
+| `APP_USERS` | `{"alvin":"…","aviana":"…","jpy":"…"}`, the `[users]` block as JSON |
+| `SESSION_SECRET` | long random string (`openssl rand -hex 32`) |
+| `APP_TIMEZONE` | `Asia/Jakarta` (optional) |
+| `CRON_SECRET` | random string (optional, locks the keep-alive endpoint) |
+
+4. Deploy. When you change an env var, redeploy (Deployments → ⋯ → Redeploy).
+
+## Run locally
+
+```bash
+cp .env.example .env.local   # fill in the values
+npm install
+npm run dev                  # http://localhost:3000
+```
+
+## Notes
+
+- Supabase returns at most 1000 rows per request. The Streamlit app silently stopped at 1000 entries; this app pages through all of them.
+- "This month" uses `APP_TIMEZONE`, because Vercel servers run in UTC.
+- Category colours live in `src/lib/format.ts` (`CATEGORY_COLORS`). Categories not in that list fall back to the `color` column in Supabase.
+- Theme tokens (maroon, green, paper) are at the top of `src/app/globals.css`.

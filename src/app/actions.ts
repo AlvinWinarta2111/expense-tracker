@@ -1,0 +1,307 @@
+"use server";
+
+import { randomUUID } from "node:crypto";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { checkPassword, createSession, destroySession, requireUser } from "@/lib/auth";
+import {
+  accountBalance,
+  deleteEntries,
+  getAccounts,
+  getSystemCategories,
+  insertAccount,
+  insertEntries,
+  updateAccount,
+  updateEntry,
+  type EntryRow,
+} from "@/lib/data";
+import type { AccountKind, AccountsState } from "@/lib/types";
+
+export type SavedSummary = {
+  item: string;
+  amount: number; // signed, full bill
+  category: string;
+  date: string;
+  payment_method: string | null;
+  account: string | null;
+  cashback: number;
+  cashbackAccount: string | null;
+  points: number;
+  pointsAccount: string | null;
+};
+
+export type ActionResult = { ok: boolean; error?: string; saved?: SavedSummary; message?: string };
+
+const fail = (error: string): ActionResult => ({ ok: false, error });
+
+// ---------- auth ----------
+
+export async function loginAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const username = String(form.get("username") ?? "");
+  const password = String(form.get("password") ?? "");
+  if (!checkPassword(username, password)) return fail("Wrong password");
+  await createSession(username);
+  redirect("/");
+}
+
+export async function logoutAction() {
+  await destroySession();
+  redirect("/login");
+}
+
+// ---------- helpers ----------
+
+/** Parses a money field from a number input (plain digits, optional decimal point). Empty = 0, garbage = NaN. */
+function money(form: FormData, field: string, allowNegative = false): number {
+  const raw = String(form.get(field) ?? "").trim();
+  if (!raw) return 0;
+  const n = Number(raw.replace(/[^\d.-]/g, ""));
+  if (!Number.isFinite(n)) return NaN;
+  return allowNegative ? n : Math.abs(n);
+}
+
+/**
+ * Resolves an account select value against the user's accounts.
+ * undefined = accounts not set up (don't send the column), null = Unassigned, number = account id.
+ */
+function pickAccount(value: FormDataEntryValue | null, acc: AccountsState): number | null | undefined | "invalid" {
+  if (!acc.ready) return undefined;
+  const v = String(value ?? "");
+  if (!v) return null;
+  const id = Number(v);
+  return acc.accounts.some((a) => a.id === id) ? id : "invalid";
+}
+
+const accountName = (acc: AccountsState, id: number | null | undefined) =>
+  id ? acc.accounts.find((a) => a.id === id)?.name ?? null : acc.ready ? "Unassigned" : null;
+
+type Base = { item: string; entry_date: string; category_id: number; direction: "Expense" | "Income"; gross: number; note: string; pm: string | null };
+
+function parseBase(form: FormData, user: string): Base | string {
+  const item = String(form.get("item") ?? "").trim();
+  const entry_date = String(form.get("entry_date") ?? "");
+  const category_id = Number(form.get("category_id"));
+  const direction = String(form.get("direction") ?? "Expense") === "Income" ? "Income" : "Expense";
+  const gross = money(form, "amount");
+  const note = String(form.get("note") ?? "").trim();
+  const pm = user === "jpy" ? String(form.get("payment_method") ?? "Cash") : null;
+
+  if (!item || !gross || Number.isNaN(gross)) return "Fill in item and amount.";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(entry_date)) return "Pick a valid date.";
+  if (!Number.isFinite(category_id) || category_id <= 0) return "Pick a category.";
+  if (pm && !["Card", "Cash"].includes(pm)) return "Pick a payment method.";
+  return { item, entry_date, category_id, direction, gross, note, pm };
+}
+
+function refresh() {
+  revalidatePath("/", "layout");
+}
+
+// ---------- entries ----------
+
+export async function addEntryAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const user = await requireUser();
+  const b = parseBase(form, user);
+  if (typeof b === "string") return fail(b);
+
+  const acc = await getAccounts(user);
+  const accountId = pickAccount(form.get("account_id"), acc);
+  if (accountId === "invalid") return fail("Pick a valid account.");
+
+  const cashback = b.direction === "Expense" ? money(form, "cashback") : 0;
+  const points = b.direction === "Expense" ? money(form, "points_used") : 0;
+  if (Number.isNaN(cashback) || Number.isNaN(points)) return fail("Cashback and points must be numbers.");
+  if ((cashback || points) && !acc.ready) return fail("Cashback and points need accounts. Run the accounts migration first.");
+  if (points > b.gross) return fail("Points used can't be more than the bill.");
+
+  const pointsAccount = points ? pickAccount(form.get("points_account_id"), acc) : null;
+  const cashbackAccount = cashback ? pickAccount(form.get("cashback_account_id"), acc) : null;
+  if (points && typeof pointsAccount !== "number") return fail("Pick which account the points were paid from.");
+  if (cashback && typeof cashbackAccount !== "number") return fail("Pick which account the cashback went into.");
+
+  const link = cashback || points ? randomUUID() : undefined;
+  const common = { entry_date: b.entry_date, link_id: link };
+  const rows: EntryRow[] = [];
+
+  if (b.direction === "Income") {
+    rows.push({ ...common, item: b.item, category_id: b.category_id, amount: b.gross, note: b.note, payment_method: b.pm, account_id: accountId });
+  } else {
+    // The bill is stored at full price, split by what actually paid for it.
+    const cashPart = b.gross - points;
+    if (cashPart > 0) {
+      rows.push({ ...common, item: b.item, category_id: b.category_id, amount: -cashPart, note: b.note, payment_method: b.pm, account_id: accountId });
+    }
+    if (points > 0) {
+      rows.push({
+        ...common,
+        item: b.item,
+        category_id: b.category_id,
+        amount: -points,
+        note: [b.note, "paid with points"].filter(Boolean).join(" · "),
+        payment_method: null,
+        account_id: pointsAccount as number,
+      });
+    }
+    if (cashback > 0) {
+      const { cashback: cbCat } = await getSystemCategories();
+      if (!cbCat) return fail("Cashback category is missing. Run the accounts migration first.");
+      rows.push({ ...common, item: `Cashback · ${b.item}`, category_id: cbCat.id, amount: cashback, note: "", payment_method: null, account_id: cashbackAccount as number });
+    }
+  }
+
+  try {
+    await insertEntries(user, rows);
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  refresh();
+  return {
+    ok: true,
+    saved: {
+      item: b.item,
+      amount: b.direction === "Income" ? b.gross : -b.gross,
+      category: String(form.get("category_name") ?? ""),
+      date: b.entry_date,
+      payment_method: b.pm,
+      account: accountName(acc, accountId as number | null | undefined),
+      cashback,
+      cashbackAccount: accountName(acc, cashbackAccount as number | null),
+      points,
+      pointsAccount: accountName(acc, pointsAccount as number | null),
+    },
+  };
+}
+
+export async function updateEntryAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const user = await requireUser();
+  const id = Number(form.get("id"));
+  if (!Number.isFinite(id)) return fail("Missing entry id.");
+  const b = parseBase(form, user);
+  if (typeof b === "string") return fail(b);
+  const acc = await getAccounts(user);
+  const accountId = pickAccount(form.get("account_id"), acc);
+  if (accountId === "invalid") return fail("Pick a valid account.");
+  try {
+    await updateEntry(user, id, {
+      item: b.item,
+      entry_date: b.entry_date,
+      category_id: b.category_id,
+      amount: b.direction === "Income" ? b.gross : -b.gross,
+      note: b.note,
+      payment_method: b.pm,
+      account_id: accountId,
+    });
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  refresh();
+  return { ok: true };
+}
+
+export async function deleteEntriesAction(ids: number[]): Promise<ActionResult> {
+  const user = await requireUser();
+  const clean = ids.map(Number).filter(Number.isFinite);
+  let count = 0;
+  try {
+    count = await deleteEntries(user, clean);
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  refresh();
+  return { ok: true, message: `Deleted ${count} entr${count === 1 ? "y" : "ies"}` };
+}
+
+// ---------- accounts & transfers ----------
+
+const KINDS: AccountKind[] = ["bank", "ewallet", "cash", "points", "credit"];
+
+async function transferRows(user: string, opts: { from: number | null; to: number | null; amount: number; date: string; item: string; note: string }): Promise<EntryRow[] | string> {
+  const { transfer } = await getSystemCategories();
+  if (!transfer) return "Transfer category is missing. Run the accounts migration first.";
+  const link = randomUUID();
+  const base = { item: opts.item, entry_date: opts.date, category_id: transfer.id, note: opts.note, payment_method: null, link_id: link };
+  return [
+    { ...base, amount: -opts.amount, account_id: opts.from },
+    { ...base, amount: opts.amount, account_id: opts.to },
+  ];
+}
+
+export async function createAccountAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const user = await requireUser();
+  const acc = await getAccounts(user);
+  if (!acc.ready) return fail("Run the accounts migration in Supabase first.");
+
+  const name = String(form.get("name") ?? "").trim().slice(0, 40);
+  const kind = String(form.get("kind") ?? "bank") as AccountKind;
+  const start = money(form, "starting_balance", true);
+  const date = String(form.get("entry_date") ?? "");
+  if (!name) return fail("Give the account a name.");
+  if (!KINDS.includes(kind)) return fail("Pick an account type.");
+  if (Number.isNaN(start)) return fail("Starting balance must be a number.");
+  if (start && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail("Pick a valid date for the starting balance.");
+
+  try {
+    const created = await insertAccount(user, name, kind, acc.accounts.length);
+    if (start) {
+      // Starting balance is moved out of "Unassigned", so the overall balance doesn't change.
+      const rows = await transferRows(user, { from: null, to: created.id, amount: start, date, item: `Starting balance · ${name}`, note: "" });
+      if (typeof rows === "string") return fail(rows);
+      await insertEntries(user, rows);
+    }
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  refresh();
+  return { ok: true, message: `Added ${name}` };
+}
+
+export async function updateAccountAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const user = await requireUser();
+  const id = Number(form.get("id"));
+  const name = String(form.get("name") ?? "").trim().slice(0, 40);
+  const kind = String(form.get("kind") ?? "") as AccountKind;
+  const archive = form.get("archive") === "1";
+  if (!Number.isFinite(id)) return fail("Missing account id.");
+  try {
+    if (archive) {
+      const bal = await accountBalance(user, id);
+      if (Math.abs(bal) > 0.004) return fail("Move the remaining balance out (Transfer) before archiving this account.");
+      await updateAccount(user, id, { archived: true });
+    } else {
+      if (!name) return fail("Give the account a name.");
+      if (!KINDS.includes(kind)) return fail("Pick an account type.");
+      await updateAccount(user, id, { name, kind });
+    }
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  refresh();
+  return { ok: true, message: archive ? "Account archived" : "Account updated" };
+}
+
+export async function transferAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const user = await requireUser();
+  const acc = await getAccounts(user);
+  if (!acc.ready) return fail("Run the accounts migration in Supabase first.");
+
+  const from = pickAccount(form.get("from_account_id"), acc);
+  const to = pickAccount(form.get("to_account_id"), acc);
+  const amount = money(form, "amount");
+  const date = String(form.get("entry_date") ?? "");
+  const note = String(form.get("note") ?? "").trim();
+  if (from === "invalid" || to === "invalid" || from === undefined || to === undefined) return fail("Pick valid accounts.");
+  if (from === to) return fail("Pick two different accounts.");
+  if (!amount || Number.isNaN(amount)) return fail("Enter an amount.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail("Pick a valid date.");
+
+  const item = `Transfer · ${accountName(acc, from)} → ${accountName(acc, to)}`;
+  try {
+    const rows = await transferRows(user, { from, to, amount, date, item, note });
+    if (typeof rows === "string") return fail(rows);
+    await insertEntries(user, rows);
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  refresh();
+  return { ok: true, message: "Transfer saved" };
+}

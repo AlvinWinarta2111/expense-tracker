@@ -1,0 +1,324 @@
+"use client";
+
+import { useActionState, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { AlertCircle, ArrowLeftRight, Banknote, Coins, CreditCard, Landmark, Pencil, Plus, Smartphone, X, Archive, HelpCircle } from "lucide-react";
+import { createAccountAction, transferAction, updateAccountAction, type ActionResult } from "@/app/actions";
+import { AccountSelect } from "@/components/EntryForm";
+import { ACCOUNT_KINDS, ACCOUNT_KIND_COLORS, accountKindLabel, currencyFor, formatCurrency, formatDate } from "@/lib/format";
+import type { AccountBalance } from "@/lib/stats";
+import type { Account, AccountKind } from "@/lib/types";
+
+const KIND_ICON: Record<AccountKind, React.ComponentType<{ size?: number }>> = {
+  bank: Landmark,
+  ewallet: Smartphone,
+  cash: Banknote,
+  points: Coins,
+  credit: CreditCard,
+};
+
+type Transfer = { id: number; item: string; date: string; amount: number; note: string | null };
+type Props = { user: string; rows: AccountBalance[]; unassigned: AccountBalance; today: string; monthName: string; transfers: Transfer[] };
+
+type Modal = { type: "new" } | { type: "transfer"; from?: string; to?: string } | { type: "edit"; account: Account; balance: number } | null;
+
+export function AccountsPanel({ user, rows, unassigned, today, monthName, transfers }: Props) {
+  const router = useRouter();
+  const [modal, setModal] = useState<Modal>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const accounts = rows.map((r) => r.account!) as Account[];
+  const hasUnassigned = Math.abs(unassigned.balance) > 0.004;
+
+  function done(msg?: string) {
+    setModal(null);
+    router.refresh();
+    if (msg) {
+      setToast(msg);
+      setTimeout(() => setToast(null), 2600);
+    }
+  }
+
+  return (
+    <>
+      <section className="panel" style={{ marginBottom: 19 }}>
+        <div className="panel-heading">
+          <div>
+            <div className="section-kicker">Balances</div>
+            <h2>Your accounts</h2>
+          </div>
+          <div className="top-actions" style={{ paddingTop: 0 }}>
+            <button className="secondary-button" disabled={!accounts.length} onClick={() => setModal({ type: "transfer" })}>
+              <ArrowLeftRight size={15} /> Transfer
+            </button>
+            <button className="primary-button" onClick={() => setModal({ type: "new" })}>
+              <Plus size={16} /> New account
+            </button>
+          </div>
+        </div>
+
+        {!accounts.length ? (
+          <div className="empty-state">
+            <div className="empty-icon"><Landmark size={21} /></div>
+            <h3>Add your first account</h3>
+            <p>Start with where your money actually is: e.g. BCA, Jago, GoPay, cash, and a points wallet like Shopee Koin. Enter today&apos;s real balance for each.</p>
+            <button className="primary-button" onClick={() => setModal({ type: "new" })}><Plus size={16} /> New account</button>
+          </div>
+        ) : (
+          <div className="account-grid">
+            {rows.map((r) => {
+              const a = r.account!;
+              const Icon = KIND_ICON[a.kind] ?? Landmark;
+              return (
+                <div key={a.id} className="account-card">
+                  <div className="account-top">
+                    <span className="account-icon" style={{ background: `${ACCOUNT_KIND_COLORS[a.kind]}1f`, color: ACCOUNT_KIND_COLORS[a.kind] }}><Icon size={16} /></span>
+                    <span className="account-name">
+                      <b>{a.name}</b>
+                      <small>{accountKindLabel(a.kind)}</small>
+                    </span>
+                    <button className="icon-button" title="Edit account" onClick={() => setModal({ type: "edit", account: a, balance: r.balance })}><Pencil size={14} /></button>
+                  </div>
+                  <div className={`account-balance ${r.balance < 0 ? "neg" : ""}`}>{formatCurrency(r.balance, user)}</div>
+                  <div className="account-flow">
+                    <span>{monthName}</span>
+                    <span className="flows">
+                      <span className="in">in +{formatCurrency(r.monthIn, user)}</span>
+                      <span>out −{formatCurrency(r.monthOut, user)}</span>
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {hasUnassigned && (
+          <div className="unassigned-bar">
+            <HelpCircle size={16} />
+            <div>
+              <b>Unassigned: {formatCurrency(unassigned.balance, user)}</b>
+              <span>
+                Entries logged before accounts existed (or without one). {unassigned.balance > 0
+                  ? "Move it into the accounts where the money really is."
+                  : "Negative means your accounts hold more than you've logged; the gap is untracked income or a starting balance."}
+              </span>
+            </div>
+            {accounts.length > 0 && (
+              <button className="secondary-button" onClick={() => setModal({ type: "transfer", from: "", to: String(accounts[0].id) })}>
+                Assign to account
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className="panel">
+        <div className="panel-heading">
+          <div>
+            <div className="section-kicker">Moves between accounts</div>
+            <h2>Recent transfers</h2>
+          </div>
+        </div>
+        {transfers.length ? (
+          <div className="recent-list">
+            {transfers.map((t) => (
+              <div key={t.id} className="recent-row">
+                <span className="recent-icon" style={{ background: "#8A8A84" }}><ArrowLeftRight size={13} /></span>
+                <span className="recent-copy">
+                  <b>{t.item.replace(/^Transfer · /, "")}</b>
+                  <small>{formatDate(t.date)}{t.note ? ` · ${t.note}` : ""}</small>
+                </span>
+                <span className="amount neg">{formatCurrency(t.amount, user)}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="panel-body muted" style={{ fontSize: 12, margin: 0 }}>No transfers yet. Top-ups (BCA → GoPay) and moves between banks go here, not in spending.</p>
+        )}
+      </section>
+
+      {modal?.type === "new" && <NewAccountModal user={user} today={today} onClose={() => setModal(null)} onDone={done} />}
+      {modal?.type === "transfer" && (
+        <TransferModal user={user} accounts={accounts} today={today} from={modal.from} to={modal.to} onClose={() => setModal(null)} onDone={done} />
+      )}
+      {modal?.type === "edit" && <EditAccountModal user={user} account={modal.account} balance={modal.balance} onClose={() => setModal(null)} onDone={done} />}
+
+      {toast && <div className="toast">{toast}</div>}
+    </>
+  );
+}
+
+// ---------- modals ----------
+
+function Shell({ kicker, title, onClose, children }: { kicker: string; title: string; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="composer-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <div className="composer-head">
+          <div>
+            <div className="section-kicker">{kicker}</div>
+            <h2>{title}</h2>
+          </div>
+          <button className="icon-button" onClick={onClose} aria-label="Close"><X size={18} /></button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function useDone(state: ActionResult | null, onDone: (msg?: string) => void) {
+  useEffect(() => {
+    if (state?.ok) onDone(state.message);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state]);
+}
+
+function ErrorLine({ state }: { state: ActionResult | null }) {
+  return state?.error ? <div className="form-error" role="alert"><AlertCircle size={15} /> {state.error}</div> : null;
+}
+
+function NewAccountModal({ user, today, onClose, onDone }: { user: string; today: string; onClose: () => void; onDone: (m?: string) => void }) {
+  const [state, action, pending] = useActionState(createAccountAction, null);
+  const [kind, setKind] = useState<AccountKind>("bank");
+  useDone(state, onDone);
+  const symbol = currencyFor(user).symbol;
+  return (
+    <Shell kicker="New account" title="Add an account" onClose={onClose}>
+      <form action={action}>
+        <div className="form-grid">
+          <label className="field span-2">
+            Name
+            <input name="name" placeholder={kind === "points" ? "e.g. Shopee Koin" : "e.g. BCA"} required maxLength={40} autoFocus />
+          </label>
+          <label className="field">
+            Type
+            <select name="kind" value={kind} onChange={(e) => setKind(e.target.value as AccountKind)}>
+              {ACCOUNT_KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            Balance as of
+            <input name="entry_date" type="date" defaultValue={today} />
+          </label>
+          <label className="field span-2">
+            {kind === "points" ? "Points you have now" : kind === "credit" ? "Amount owed now (as a negative number)" : "Balance right now"}
+            <span className="amount-input">
+              <em>{symbol}</em>
+              <input name="starting_balance" type="number" step="any" placeholder="0" />
+            </span>
+          </label>
+        </div>
+        <p className="form-hint">
+          The starting balance is moved out of &quot;Unassigned&quot; (your older entries), so your total doesn&apos;t change and it isn&apos;t counted as income.
+          {kind === "points" ? ` Points are counted 1 point = ${symbol} 1.` : ""}
+        </p>
+        <ErrorLine state={state} />
+        <div className="form-actions">
+          <button type="button" className="ghost-button" onClick={onClose}>Cancel</button>
+          <button type="submit" className="primary-button" disabled={pending}><Plus size={15} /> {pending ? "Adding…" : "Add account"}</button>
+        </div>
+      </form>
+    </Shell>
+  );
+}
+
+function TransferModal({
+  user,
+  accounts,
+  today,
+  from,
+  to,
+  onClose,
+  onDone,
+}: {
+  user: string;
+  accounts: Account[];
+  today: string;
+  from?: string;
+  to?: string;
+  onClose: () => void;
+  onDone: (m?: string) => void;
+}) {
+  const [state, action, pending] = useActionState(transferAction, null);
+  useDone(state, onDone);
+  const [fromV, setFromV] = useState(from ?? String(accounts[0]?.id ?? ""));
+  const [toV, setToV] = useState(to ?? String(accounts[1]?.id ?? ""));
+  const symbol = currencyFor(user).symbol;
+  return (
+    <Shell kicker="Transfer" title="Move money between accounts" onClose={onClose}>
+      <form action={action}>
+        <div className="form-grid">
+          <label className="field">
+            From
+            <AccountSelect name="from_account_id" accounts={accounts} value={fromV} onChange={setFromV} />
+          </label>
+          <label className="field">
+            To
+            <AccountSelect name="to_account_id" accounts={accounts} value={toV} onChange={setToV} />
+          </label>
+          <label className="field">
+            Amount
+            <span className="amount-input">
+              <em>{symbol}</em>
+              <input name="amount" type="number" min={0} step="any" placeholder="0" required autoFocus />
+            </span>
+          </label>
+          <label className="field">
+            Date
+            <input name="entry_date" type="date" defaultValue={today} required />
+          </label>
+          <label className="field span-2">
+            Note (optional)
+            <input name="note" maxLength={200} placeholder="e.g. Top up GoPay" />
+          </label>
+        </div>
+        <p className="form-hint">Transfers don&apos;t count as income or spending. Log any admin/top-up fee as a normal expense.</p>
+        <ErrorLine state={state} />
+        <div className="form-actions">
+          <button type="button" className="ghost-button" onClick={onClose}>Cancel</button>
+          <button type="submit" className="primary-button" disabled={pending || fromV === toV}>
+            <ArrowLeftRight size={15} /> {pending ? "Saving…" : "Save transfer"}
+          </button>
+        </div>
+      </form>
+    </Shell>
+  );
+}
+
+function EditAccountModal({ user, account, balance, onClose, onDone }: { user: string; account: Account; balance: number; onClose: () => void; onDone: (m?: string) => void }) {
+  const [state, action, pending] = useActionState(updateAccountAction, null);
+  useDone(state, onDone);
+  const canArchive = Math.abs(balance) < 0.005;
+  return (
+    <Shell kicker="Edit account" title={account.name} onClose={onClose}>
+      <form action={action}>
+        <input type="hidden" name="id" value={account.id} />
+        <div className="form-grid">
+          <label className="field">
+            Name
+            <input name="name" defaultValue={account.name} required maxLength={40} />
+          </label>
+          <label className="field">
+            Type
+            <select name="kind" defaultValue={account.kind}>
+              {ACCOUNT_KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
+            </select>
+          </label>
+        </div>
+        <p className="form-hint">
+          Current balance {formatCurrency(balance, user)}.{" "}
+          {canArchive ? "You can archive this account; its history stays in your entries." : "To archive it, transfer the balance out first."}
+        </p>
+        <ErrorLine state={state} />
+        <div className="form-actions">
+          <button type="submit" name="archive" value="1" className="ghost-button" formNoValidate disabled={pending || !canArchive} style={{ marginRight: "auto" }}>
+            <Archive size={14} /> Archive
+          </button>
+          <button type="button" className="ghost-button" onClick={onClose}>Cancel</button>
+          <button type="submit" className="primary-button" disabled={pending}>{pending ? "Saving…" : "Save"}</button>
+        </div>
+      </form>
+    </Shell>
+  );
+}
