@@ -2,15 +2,20 @@
 
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { checkPassword, createSession, destroySession, requireUser } from "@/lib/auth";
+import { checkPassword, createSession, destroySession, getUsers, requireUser } from "@/lib/auth";
+import { clearFailures, lockedMinutes, loginCounters, recordFailure } from "@/lib/ratelimit";
+import { deleteRecurring, insertRecurring, runRecurring, saveBudgets, updateRecurring } from "@/lib/plan";
 import {
   accountBalance,
   deleteEntries,
   getAccounts,
+  getCategories,
   getSystemCategories,
   insertAccount,
   insertEntries,
+  todayISO,
   unassignedBalance,
   updateAccount,
   updateEntry,
@@ -40,7 +45,21 @@ const fail = (error: string): ActionResult => ({ ok: false, error });
 export async function loginAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
   const username = String(form.get("username") ?? "");
   const password = String(form.get("password") ?? "");
-  if (!checkPassword(username, password)) return fail("Wrong password");
+  if (!(username in getUsers())) return fail("Wrong password");
+
+  const h = await headers();
+  const ip = h.get("x-forwarded-for")?.split(",")[0].trim() || h.get("x-real-ip") || "unknown";
+  const counters = loginCounters(username, ip);
+  const plural = (m: number) => `${m} minute${m === 1 ? "" : "s"}`;
+
+  const locked = await lockedMinutes(counters);
+  if (locked) return fail(`Too many wrong passwords. Try again in ${plural(locked)}.`);
+
+  if (!checkPassword(username, password)) {
+    const nowLocked = await recordFailure(counters);
+    return fail(nowLocked ? `Too many wrong passwords. Login is locked for ${plural(nowLocked)}.` : "Wrong password");
+  }
+  await clearFailures(counters);
   await createSession(username);
   redirect("/");
 }
@@ -304,19 +323,135 @@ export async function transferAction(_prev: ActionResult | null, form: FormData)
   const amount = money(form, "amount");
   const date = String(form.get("entry_date") ?? "");
   const note = String(form.get("note") ?? "").trim();
+  const fee = money(form, "fee");
+  const feeCategoryId = Number(form.get("fee_category_id"));
   if (from === "invalid" || to === "invalid" || from === undefined || to === undefined) return fail("Pick valid accounts.");
   if (from === to) return fail("Pick two different accounts.");
   if (!amount || Number.isNaN(amount)) return fail("Enter an amount.");
+  if (Number.isNaN(fee)) return fail("Fee must be a number.");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail("Pick a valid date.");
 
-  const item = `Transfer · ${accountName(acc, from)} → ${accountName(acc, to)}`;
+  const route = `${accountName(acc, from)} → ${accountName(acc, to)}`;
   try {
-    const rows = await transferRows(user, { from, to, amount, date, item, note });
+    const rows = await transferRows(user, { from, to, amount, date, item: `Transfer · ${route}`, note });
     if (typeof rows === "string") return fail(rows);
+    if (fee > 0) {
+      // The fee is real spending from the source account, linked to the transfer so they're deleted together.
+      const feeCat = (await getCategories()).find((c) => c.id === feeCategoryId && !c.is_income);
+      if (!feeCat) return fail("Pick a category for the fee.");
+      rows.push({ item: `Transfer fee · ${route}`, entry_date: date, category_id: feeCat.id, amount: -fee, note: "", payment_method: null, account_id: from, link_id: rows[0].link_id });
+    }
     await insertEntries(user, rows);
   } catch (e) {
     return fail((e as Error).message);
   }
   refresh();
   return { ok: true, message: "Transfer saved" };
+}
+
+export async function adjustBalanceAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const user = await requireUser();
+  const acc = await getAccounts(user);
+  const id = Number(form.get("id"));
+  const account = acc.accounts.find((a) => a.id === id);
+  if (!account) return fail("Pick a valid account.");
+  const actual = money(form, "actual_balance", true);
+  const date = String(form.get("entry_date") ?? "");
+  if (String(form.get("actual_balance") ?? "").trim() === "" || Number.isNaN(actual)) return fail("Enter the balance your bank/app shows.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail("Pick a valid date.");
+
+  try {
+    const current = await accountBalance(user, id);
+    const diff = Math.round((actual - current) * 100) / 100;
+    if (Math.abs(diff) < 0.005) return { ok: true, message: `${account.name} already matches` };
+    const { transfer } = await getSystemCategories();
+    if (!transfer) return fail("Transfer category is missing. Run the accounts migration first.");
+    // A one-sided correction: changes the balance, but isn't income or spending.
+    await insertEntries(user, [
+      { item: `Balance adjustment · ${account.name}`, entry_date: date, category_id: transfer.id, amount: diff, note: "balance adjustment", payment_method: null, account_id: id, link_id: randomUUID() },
+    ]);
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  refresh();
+  return { ok: true, message: `${account.name} adjusted` };
+}
+
+// ---------- plan: budgets & recurring ----------
+
+export async function saveBudgetsAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const user = await requireUser();
+  const categories = (await getCategories()).filter((c) => !c.is_income && (c.kind ?? "normal") === "normal");
+  const rows = categories.map((c) => ({ category_id: c.id, amount: money(form, `budget_${c.id}`) }));
+  if (rows.some((r) => Number.isNaN(r.amount))) return fail("Budgets must be numbers.");
+  try {
+    await saveBudgets(user, rows);
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  refresh();
+  return { ok: true, message: "Budgets saved" };
+}
+
+export async function createRecurringAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const user = await requireUser();
+  // Same validation as a normal entry; the date isn't used for rules.
+  const fields = new FormData();
+  form.forEach((v, k) => fields.append(k, v));
+  fields.set("entry_date", "2000-01-01");
+  const b = parseBase(fields, user);
+  if (typeof b === "string") return fail(b);
+  const day = Number(form.get("day_of_month"));
+  if (!Number.isInteger(day) || day < 1 || day > 31) return fail("Pick a day between 1 and 31.");
+  const acc = await getAccounts(user);
+  const accountId = pickAccount(form.get("account_id"), acc);
+  if (accountId === "invalid") return fail("Pick a valid account.");
+  const category = (await getCategories()).find((c) => c.id === b.category_id);
+  if (!category) return fail("Pick a category.");
+
+  // Unless "add this month now" is ticked, a day that has already passed this month starts next month.
+  const today = todayISO();
+  const month = today.slice(0, 7);
+  const addNow = form.get("add_now") === "1";
+  const passed = Number(today.slice(8, 10)) > day; // today itself still counts as due
+
+  try {
+    await insertRecurring(user, {
+      item: b.item,
+      category_id: b.category_id,
+      amount: b.direction === "Income" ? b.gross : -b.gross,
+      account_id: accountId ?? null,
+      day_of_month: day,
+      note: b.note,
+      payment_method: b.pm,
+      last_run_month: passed && !addNow ? month : null,
+    });
+    if (addNow) await runRecurring(user);
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  refresh();
+  return { ok: true, message: addNow && passed ? "Recurring entry saved and this month's entry added" : "Recurring entry saved" };
+}
+
+export async function toggleRecurringAction(id: number, active: boolean): Promise<ActionResult> {
+  const user = await requireUser();
+  try {
+    await updateRecurring(user, id, { active });
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  refresh();
+  return { ok: true, message: active ? "Resumed" : "Paused" };
+}
+
+export async function deleteRecurringAction(id: number): Promise<ActionResult> {
+  const user = await requireUser();
+  try {
+    await deleteRecurring(user, id);
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  refresh();
+  return { ok: true, message: "Recurring entry deleted (past entries are kept)" };
 }

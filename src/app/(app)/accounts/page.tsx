@@ -1,6 +1,7 @@
 import { Database } from "lucide-react";
 import { requireUser } from "@/lib/auth";
-import { getAccounts, getEntries, todayISO } from "@/lib/data";
+import { getAccounts, getCategories, getEntries, todayISO } from "@/lib/data";
+import { catchUpRecurring } from "@/lib/plan";
 import { formatCurrency, monthLabel } from "@/lib/format";
 import { accountBalances, monthStats } from "@/lib/stats";
 import { DataError, PageHeader } from "@/components/ui";
@@ -18,9 +19,10 @@ export default async function AccountsPage() {
 
   let data;
   try {
-    const accounts = await getAccounts(user);
+    await catchUpRecurring(user);
+    const [accounts, categories] = await Promise.all([getAccounts(user), getCategories()]);
     const entries = await getEntries(user, accounts.accounts);
-    data = { accounts, entries };
+    data = { accounts, entries, feeCategories: categories.filter((c) => !c.is_income) };
   } catch (e) {
     return <>{header}<DataError message={(e as Error).message} /></>;
   }
@@ -75,7 +77,7 @@ export default async function AccountsPage() {
         </div>
       </section>
 
-      <AccountsPanel user={user} rows={rows} unassigned={unassigned} today={today} monthName={monthLabel(month)} transfers={transfers} />
+      <AccountsPanel user={user} rows={rows} unassigned={unassigned} today={today} monthName={monthLabel(month)} transfers={transfers} feeCategories={data.feeCategories} />
     </>
   );
 }

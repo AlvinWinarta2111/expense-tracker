@@ -1,6 +1,7 @@
 import { Coins, PiggyBank, TrendingDown, Wallet } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { getAccounts, getCategories, getEntries, todayISO } from "@/lib/data";
+import { catchUpRecurring } from "@/lib/plan";
 import { formatCurrency, monthLabel } from "@/lib/format";
 import { allMonths, monthStats, monthlyTrend, spendingByCategory } from "@/lib/stats";
 import { DataError, EmptyState, MetricCard, PageHeader } from "@/components/ui";
@@ -14,6 +15,7 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pr
 
   let data;
   try {
+    await catchUpRecurring(user);
     const [accounts, categories] = await Promise.all([getAccounts(user), getCategories()]);
     const entries = await getEntries(user, accounts.accounts);
     data = { entries, categories, accounts };

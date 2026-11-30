@@ -27,18 +27,18 @@ export function pctDelta(cur: number, prev: number): number | null {
   return ((cur - prev) / Math.abs(prev)) * 100;
 }
 
-export type CategoryTotal = { name: string; total: number; pct: number; color: string | null };
+export type CategoryTotal = { name: string; category_id: number; total: number; pct: number; color: string | null };
 
 export function spendingByCategory(entries: Entry[], month: string): CategoryTotal[] {
-  const map = new Map<string, { total: number; color: string | null }>();
+  const map = new Map<string, { total: number; color: string | null; category_id: number }>();
   for (const e of entries) {
     if (e.month !== month || e.is_income || e.kind !== "normal") continue;
     const key = e.category_name ?? "Uncategorised";
-    const cur = map.get(key) ?? { total: 0, color: e.category_color };
+    const cur = map.get(key) ?? { total: 0, color: e.category_color, category_id: e.category_id };
     cur.total += e.amount;
     map.set(key, cur);
   }
-  const rows = [...map.entries()].map(([name, v]) => ({ name, total: Math.abs(v.total), color: v.color }));
+  const rows = [...map.entries()].map(([name, v]) => ({ name, category_id: v.category_id, total: Math.abs(v.total), color: v.color }));
   const sum = rows.reduce((s, r) => s + r.total, 0);
   return rows
     .map((r) => ({ ...r, pct: sum ? Math.round((r.total / sum) * 1000) / 10 : 0 }))
@@ -87,4 +87,11 @@ export function accountBalances(entries: Entry[], accounts: Account[], month: st
     }
   }
   return { rows: [...byId.values()], unassigned };
+}
+
+/** Budget state for colouring: amber from 80% used, red once over. */
+export function budgetTone(spent: number, budget: number): "ok" | "warn" | "over" {
+  if (!budget) return "ok";
+  const r = spent / budget;
+  return r > 1 ? "over" : r >= 0.8 ? "warn" : "ok";
 }

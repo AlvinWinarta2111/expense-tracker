@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { ArrowRight, Coins, PiggyBank, Plus, TrendingDown, Wallet } from "lucide-react";
 import { requireUser } from "@/lib/auth";
-import { getAccounts, getEntries, todayISO } from "@/lib/data";
+import { getAccounts, getCategories, getEntries, todayISO } from "@/lib/data";
+import { catchUpRecurring, getBudgets } from "@/lib/plan";
 import { ACCOUNT_KIND_COLORS, categoryColor, formatCurrency, formatDate, monthLabel, shiftMonth } from "@/lib/format";
-import { accountBalances, monthStats, monthlyTrend, pctDelta, spendingByCategory } from "@/lib/stats";
+import { accountBalances, budgetTone, monthStats, monthlyTrend, pctDelta, spendingByCategory } from "@/lib/stats";
 import type { AccountsState, Entry } from "@/lib/types";
 import { DataError, EmptyState, MetricCard, PageHeader } from "@/components/ui";
 import { TrendChart } from "@/components/charts";
@@ -25,8 +26,14 @@ export default async function OverviewPage() {
 
   let entries: Entry[];
   let accounts: AccountsState;
+  let budgetOf = new Map<number, number>();
+  let categoryInfo = new Map<number, { name: string; color: string }>();
   try {
-    accounts = await getAccounts(user);
+    await catchUpRecurring(user);
+    const [acc, budgets, categories] = await Promise.all([getAccounts(user), getBudgets(user), getCategories()]);
+    accounts = acc;
+    budgetOf = new Map(budgets.budgets.map((b) => [b.category_id, b.amount]));
+    categoryInfo = new Map(categories.map((c) => [c.id, { name: c.name, color: c.color }]));
     entries = await getEntries(user, accounts.accounts);
   } catch (e) {
     return <>{header}<DataError message={(e as Error).message} /></>;
@@ -39,6 +46,13 @@ export default async function OverviewPage() {
   const cur = monthStats(entries, thisMonth);
   const prev = monthStats(entries, prevMonth);
   const cats = spendingByCategory(entries, thisMonth);
+  // Budgeted categories with nothing spent yet still show, so you can see what's left.
+  const catRows = [
+    ...cats,
+    ...[...budgetOf.keys()]
+      .filter((id) => !cats.some((c) => c.category_id === id) && categoryInfo.has(id))
+      .map((id) => ({ name: categoryInfo.get(id)!.name, category_id: id, total: 0, pct: 0, color: categoryInfo.get(id)!.color })),
+  ];
   const top = cats[0];
   const trend = monthlyTrend(entries).slice(-6);
   // Transfers have their own list on the Accounts page.
@@ -83,7 +97,7 @@ export default async function OverviewPage() {
         <section className="panel">
           <div className="panel-heading">
             <div>
-              <div className="section-kicker">Last {trend.length} months</div>
+              <div className="section-kicker">{trend.length === 1 ? "This month" : `Last ${trend.length} months`}</div>
               <h2>Income vs spent</h2>
             </div>
             <Link className="secondary-button" href="/analytics">Full analytics <ArrowRight size={14} /></Link>
@@ -126,16 +140,34 @@ export default async function OverviewPage() {
                 <h2>Spending by category</h2>
               </div>
             </div>
-            {cats.length ? (
+            {catRows.length ? (
               <ul className="cat-list">
-                {cats.map((c) => (
-                  <li key={c.name} className="cat-row">
-                    <span className="cat-dot" style={{ background: categoryColor(c.name, c.color) }} />
-                    <span className="cat-name">{c.name}</span>
-                    <span className="cat-amount">{formatCurrency(c.total, user)}<small>{c.pct}%</small></span>
-                    <span className="cat-bar"><span style={{ width: `${c.pct}%`, background: categoryColor(c.name, c.color) }} /></span>
-                  </li>
-                ))}
+                {catRows.map((c) => {
+                  const budget = budgetOf.get(c.category_id) ?? 0;
+                  const tone = budgetTone(c.total, budget);
+                  const used = budget ? (c.total / budget) * 100 : 0;
+                  return (
+                    <li key={c.name} className="cat-row">
+                      <span className="cat-dot" style={{ background: categoryColor(c.name, c.color) }} />
+                      <span className="cat-name">{c.name}</span>
+                      <span className="cat-amount">
+                        {formatCurrency(c.total, user)}
+                        {budget ? (
+                          <small className={`budget-note ${tone}`}>
+                            {c.total > budget ? `${formatCurrency(c.total - budget, user)} over` : `${Math.round(used)}% of ${formatCurrency(budget, user)}`}
+                          </small>
+                        ) : (
+                          <small>{c.pct}%</small>
+                        )}
+                      </span>
+                      {budget ? (
+                        <span className={`cat-bar budget-bar ${tone}`}><span style={{ width: `${Math.min(100, used)}%` }} /></span>
+                      ) : (
+                        <span className="cat-bar"><span style={{ width: `${c.pct}%`, background: categoryColor(c.name, c.color) }} /></span>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             ) : (
               <p className="panel-body muted" style={{ fontSize: 12 }}>No spending logged this month yet.</p>

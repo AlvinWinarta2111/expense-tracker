@@ -82,12 +82,34 @@ export function EntryForm({ user, categories, accounts, today, action, entry, su
   const [cbAcc, setCbAcc] = useState(pointsDefault == null ? "" : String(pointsDefault));
   const [ptAcc, setPtAcc] = useState(pointsDefault == null ? "" : String(pointsDefault));
 
+  // New entries start with the category and account you used last time (per user, on this device).
+  const memoryKey = `ems:last:${user}`;
+  useEffect(() => {
+    if (entry) return;
+    try {
+      const last = JSON.parse(localStorage.getItem(memoryKey) ?? "null") as { categoryId?: number; accountId?: string } | null;
+      const c = categories.find((x) => x.id === last?.categoryId);
+      if (c) {
+        setCategoryId(c.id);
+        setDirection(c.is_income ? "Income" : "Expense");
+      }
+      if (last?.accountId !== undefined && (last.accountId === "" || list.some((a) => String(a.id) === last.accountId))) setMainAcc(last.accountId);
+    } catch {
+      // storage unavailable: keep defaults
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (state?.ok) {
       if (!entry) {
+        try {
+          localStorage.setItem(memoryKey, JSON.stringify({ categoryId, accountId: mainAcc }));
+        } catch {
+          // ignore
+        }
+        // Keep category, type and account for the next entry; clear the rest.
         formRef.current?.reset();
-        setCategoryId(categories[0]?.id ?? 0);
-        setDirection(categories[0]?.is_income ? "Income" : "Expense");
         setAmount("");
         setCashback("");
         setPoints("");

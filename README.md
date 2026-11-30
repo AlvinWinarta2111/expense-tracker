@@ -35,6 +35,17 @@ How money is recorded:
 - Points are counted 1 point = 1 currency unit (true for Shopee Koin, GoPay Coins and OVO Points).
 - An account can only be archived once its balance is 0.
 
+## Budgets, recurring entries, login lockout (update 2)
+
+Run `supabase/migrations/002_budgets_recurring_login.sql` once. Then switch Vercel's `SUPABASE_KEY` to the **secret** key and redeploy.
+After checking the app works, run `003_lock_down_public_key.sql`. That removes all access for the publishable key.
+
+- **Budgets & recurring** page: a monthly budget per category (Overview turns amber at 80% and red when over), and entries that repeat every month. These are added on their day by the daily job and whenever you open the app, never twice.
+- **Adjust balance** (scale icon on an account): enter what your bank shows. The difference is recorded as a correction, not as income or spending.
+- **Transfer fee**: optional fee on a transfer, counted as spending from the source account and deleted together with the transfer.
+- **Login lockout**: 5 wrong passwords from the same network, or 20 from anywhere, locks that user for 15 minutes.
+- **Install on phone**: Chrome menu → Install app, or Safari Share → Add to Home Screen. Long-press the icon for "Add entry".
+
 ## Deploy to Vercel
 
 1. Push this folder to a new GitHub repo. `.env.local` is git-ignored.

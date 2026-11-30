@@ -1,13 +1,14 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, ArrowLeftRight, Banknote, Coins, CreditCard, Landmark, Pencil, Plus, Smartphone, X, Archive, HelpCircle } from "lucide-react";
-import { createAccountAction, transferAction, updateAccountAction, type ActionResult } from "@/app/actions";
+import { ArrowLeftRight, Banknote, Coins, CreditCard, Landmark, Pencil, Plus, Scale, Smartphone, Archive, HelpCircle } from "lucide-react";
+import { adjustBalanceAction, createAccountAction, transferAction, updateAccountAction } from "@/app/actions";
 import { AccountSelect } from "@/components/EntryForm";
+import { ErrorLine, Shell, useDone } from "@/components/Modal";
 import { ACCOUNT_KINDS, ACCOUNT_KIND_COLORS, accountKindLabel, currencyFor, formatCurrency, formatDate } from "@/lib/format";
 import type { AccountBalance } from "@/lib/stats";
-import type { Account, AccountKind } from "@/lib/types";
+import type { Account, AccountKind, Category } from "@/lib/types";
 
 const KIND_ICON: Record<AccountKind, React.ComponentType<{ size?: number }>> = {
   bank: Landmark,
@@ -18,11 +19,16 @@ const KIND_ICON: Record<AccountKind, React.ComponentType<{ size?: number }>> = {
 };
 
 type Transfer = { id: number; item: string; date: string; amount: number; note: string | null };
-type Props = { user: string; rows: AccountBalance[]; unassigned: AccountBalance; today: string; monthName: string; transfers: Transfer[] };
+type Props = { user: string; rows: AccountBalance[]; unassigned: AccountBalance; today: string; monthName: string; transfers: Transfer[]; feeCategories: Category[] };
 
-type Modal = { type: "new" } | { type: "transfer"; from?: string; to?: string } | { type: "edit"; account: Account; balance: number } | null;
+type Modal =
+  | { type: "new" }
+  | { type: "transfer"; from?: string; to?: string }
+  | { type: "edit"; account: Account; balance: number }
+  | { type: "adjust"; account: Account; balance: number }
+  | null;
 
-export function AccountsPanel({ user, rows, unassigned, today, monthName, transfers }: Props) {
+export function AccountsPanel({ user, rows, unassigned, today, monthName, transfers, feeCategories }: Props) {
   const router = useRouter();
   const [modal, setModal] = useState<Modal>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -76,6 +82,7 @@ export function AccountsPanel({ user, rows, unassigned, today, monthName, transf
                       <b>{a.name}</b>
                       <small>{accountKindLabel(a.kind)}</small>
                     </span>
+                    <button className="icon-button" title="Adjust balance to match your bank/app" onClick={() => setModal({ type: "adjust", account: a, balance: r.balance })}><Scale size={14} /></button>
                     <button className="icon-button" title="Edit account" onClick={() => setModal({ type: "edit", account: a, balance: r.balance })}><Pencil size={14} /></button>
                   </div>
                   <div className={`account-balance ${r.balance < 0 ? "neg" : ""}`}>{formatCurrency(r.balance, user)}</div>
@@ -139,8 +146,9 @@ export function AccountsPanel({ user, rows, unassigned, today, monthName, transf
 
       {modal?.type === "new" && <NewAccountModal user={user} today={today} onClose={() => setModal(null)} onDone={done} />}
       {modal?.type === "transfer" && (
-        <TransferModal user={user} accounts={accounts} today={today} from={modal.from} to={modal.to} onClose={() => setModal(null)} onDone={done} />
+        <TransferModal user={user} accounts={accounts} feeCategories={feeCategories} today={today} from={modal.from} to={modal.to} onClose={() => setModal(null)} onDone={done} />
       )}
+      {modal?.type === "adjust" && <AdjustModal user={user} account={modal.account} balance={modal.balance} today={today} onClose={() => setModal(null)} onDone={done} />}
       {modal?.type === "edit" && <EditAccountModal user={user} account={modal.account} balance={modal.balance} onClose={() => setModal(null)} onDone={done} />}
 
       {toast && <div className="toast">{toast}</div>}
@@ -149,34 +157,6 @@ export function AccountsPanel({ user, rows, unassigned, today, monthName, transf
 }
 
 // ---------- modals ----------
-
-function Shell({ kicker, title, onClose, children }: { kicker: string; title: string; onClose: () => void; children: React.ReactNode }) {
-  return (
-    <div className="overlay" onClick={onClose}>
-      <div className="composer-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-        <div className="composer-head">
-          <div>
-            <div className="section-kicker">{kicker}</div>
-            <h2>{title}</h2>
-          </div>
-          <button className="icon-button" onClick={onClose} aria-label="Close"><X size={18} /></button>
-        </div>
-        {children}
-      </div>
-    </div>
-  );
-}
-
-function useDone(state: ActionResult | null, onDone: (msg?: string) => void) {
-  useEffect(() => {
-    if (state?.ok) onDone(state.message);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state]);
-}
-
-function ErrorLine({ state }: { state: ActionResult | null }) {
-  return state?.error ? <div className="form-error" role="alert"><AlertCircle size={15} /> {state.error}</div> : null;
-}
 
 function NewAccountModal({ user, today, onClose, onDone }: { user: string; today: string; onClose: () => void; onDone: (m?: string) => void }) {
   const [state, action, pending] = useActionState(createAccountAction, null);
@@ -226,6 +206,7 @@ function NewAccountModal({ user, today, onClose, onDone }: { user: string; today
 function TransferModal({
   user,
   accounts,
+  feeCategories,
   today,
   from,
   to,
@@ -234,6 +215,7 @@ function TransferModal({
 }: {
   user: string;
   accounts: Account[];
+  feeCategories: Category[];
   today: string;
   from?: string;
   to?: string;
@@ -272,8 +254,21 @@ function TransferModal({
             Note (optional)
             <input name="note" maxLength={200} placeholder="e.g. Top up GoPay" />
           </label>
+          <label className="field">
+            Admin / top-up fee (optional)
+            <span className="amount-input">
+              <em>{symbol}</em>
+              <input name="fee" type="number" min={0} step="any" placeholder="0" />
+            </span>
+          </label>
+          <label className="field">
+            Fee category
+            <select name="fee_category_id" defaultValue={(feeCategories.find((c) => /living|admin|fee|bank/i.test(c.name)) ?? feeCategories[0])?.id}>
+              {feeCategories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>
         </div>
-        <p className="form-hint">Transfers don&apos;t count as income or spending. Log any admin/top-up fee as a normal expense.</p>
+        <p className="form-hint">The transfer itself isn&apos;t income or spending. The fee is counted as spending from the &quot;From&quot; account.</p>
         <ErrorLine state={state} />
         <div className="form-actions">
           <button type="button" className="ghost-button" onClick={onClose}>Cancel</button>
@@ -317,6 +312,53 @@ function EditAccountModal({ user, account, balance, onClose, onDone }: { user: s
           </button>
           <button type="button" className="ghost-button" onClick={onClose}>Cancel</button>
           <button type="submit" className="primary-button" disabled={pending}>{pending ? "Saving…" : "Save"}</button>
+        </div>
+      </form>
+    </Shell>
+  );
+}
+
+function AdjustModal({ user, account, balance, today, onClose, onDone }: { user: string; account: Account; balance: number; today: string; onClose: () => void; onDone: (m?: string) => void }) {
+  const [state, action, pending] = useActionState(adjustBalanceAction, null);
+  useDone(state, onDone);
+  const [actual, setActual] = useState("");
+  const symbol = currencyFor(user).symbol;
+  const n = Number(actual);
+  const diff = actual.trim() !== "" && Number.isFinite(n) ? Math.round((n - balance) * 100) / 100 : null;
+  return (
+    <Shell kicker="Adjust balance" title={account.name} onClose={onClose}>
+      <form action={action}>
+        <input type="hidden" name="id" value={account.id} />
+        <div className="form-grid">
+          <label className="field span-2">
+            {account.kind === "credit" ? "Amount owed per your card app (as a negative number)" : "Balance your bank / app shows now"}
+            <span className="amount-input">
+              <em>{symbol}</em>
+              <input name="actual_balance" type="number" step="any" placeholder={String(balance)} value={actual} onChange={(e) => setActual(e.target.value)} required autoFocus />
+            </span>
+          </label>
+          <label className="field">
+            Date
+            <input name="entry_date" type="date" defaultValue={today} required />
+          </label>
+        </div>
+        <div className="split-summary" style={{ marginTop: 14 }}>
+          <div className="head"><span>In this app now</span><b>{formatCurrency(balance, user)}</b></div>
+          {diff !== null && (
+            <div className={diff >= 0 ? "in" : ""}>
+              <span>{diff === 0 ? "Already matches" : "Correction to add"}</span>
+              <b>{diff > 0 ? "+" : diff < 0 ? "−" : ""}{formatCurrency(Math.abs(diff), user)}</b>
+            </div>
+          )}
+        </div>
+        <p className="form-hint">
+          The correction changes the balance but isn&apos;t counted as income or spending. If the gap is a purchase you forgot to log,
+          add it as a normal entry instead so it shows up in your spending.
+        </p>
+        <ErrorLine state={state} />
+        <div className="form-actions">
+          <button type="button" className="ghost-button" onClick={onClose}>Cancel</button>
+          <button type="submit" className="primary-button" disabled={pending || diff === null}><Scale size={15} /> {pending ? "Saving…" : "Save adjustment"}</button>
         </div>
       </form>
     </Shell>

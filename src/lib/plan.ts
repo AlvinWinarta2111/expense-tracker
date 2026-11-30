@@ -1,0 +1,150 @@
+// Server-only. Monthly budgets and recurring entries.
+import { cache } from "react";
+import { supabase, todayISO } from "./data";
+
+function unavailable(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return ["42P01", "42501", "PGRST205"].includes(error.code ?? "") || /does not exist|could not find|permission denied/i.test(error.message ?? "");
+}
+
+// ---------- budgets ----------
+
+export type Budget = { category_id: number; amount: number };
+
+export async function getBudgets(userId: string): Promise<{ ready: boolean; budgets: Budget[] }> {
+  const { data, error } = await supabase().from("budgets").select("category_id, amount").eq("user_id", userId);
+  if (unavailable(error)) return { ready: false, budgets: [] };
+  if (error) throw new Error(`Loading budgets failed: ${error.message}`);
+  return { ready: true, budgets: (data ?? []).map((b: { category_id: number; amount: number | string }) => ({ category_id: b.category_id, amount: Number(b.amount) })) };
+}
+
+/** Sets each category's budget; 0 removes it. */
+export async function saveBudgets(userId: string, rows: Budget[]) {
+  const keep = rows.filter((r) => r.amount > 0);
+  const drop = rows.filter((r) => !(r.amount > 0)).map((r) => r.category_id);
+  if (keep.length) {
+    const { error } = await supabase()
+      .from("budgets")
+      .upsert(keep.map((r) => ({ user_id: userId, category_id: r.category_id, amount: r.amount })), { onConflict: "user_id,category_id" });
+    if (error) throw new Error(error.message);
+  }
+  if (drop.length) {
+    const { error } = await supabase().from("budgets").delete().eq("user_id", userId).in("category_id", drop);
+    if (error) throw new Error(error.message);
+  }
+}
+
+// ---------- recurring ----------
+
+export type Recurring = {
+  id: number;
+  user_id: string;
+  item: string;
+  category_id: number;
+  amount: number; // signed
+  account_id: number | null;
+  day_of_month: number;
+  note: string;
+  payment_method: string | null;
+  active: boolean;
+  last_run_month: string | null;
+};
+
+type RawRecurring = Omit<Recurring, "amount"> & { amount: number | string };
+const toRecurring = (r: RawRecurring): Recurring => ({ ...r, amount: Number(r.amount) });
+
+export async function getRecurring(userId: string): Promise<{ ready: boolean; items: Recurring[] }> {
+  const { data, error } = await supabase().from("recurring").select("*").eq("user_id", userId).order("day_of_month").order("id");
+  if (unavailable(error)) return { ready: false, items: [] };
+  if (error) throw new Error(`Loading recurring entries failed: ${error.message}`);
+  return { ready: true, items: ((data ?? []) as RawRecurring[]).map(toRecurring) };
+}
+
+export async function insertRecurring(userId: string, r: Omit<Recurring, "id" | "user_id" | "active">) {
+  const { error } = await supabase().from("recurring").insert({ ...r, user_id: userId, active: true });
+  if (error) throw new Error(error.message);
+}
+
+export async function updateRecurring(userId: string, id: number, patch: Partial<Pick<Recurring, "active">>) {
+  const { error } = await supabase().from("recurring").update(patch).eq("id", id).eq("user_id", userId);
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteRecurring(userId: string, id: number) {
+  const { error } = await supabase().from("recurring").delete().eq("id", id).eq("user_id", userId);
+  if (error) throw new Error(error.message);
+}
+
+function daysInMonth(month: string): number {
+  const [y, m] = month.split("-").map(Number);
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+/** The day this rule fires in a given month (31 becomes 30/28 in shorter months). */
+export function dueDay(rule: Pick<Recurring, "day_of_month">, month: string): number {
+  return Math.min(rule.day_of_month, daysInMonth(month));
+}
+
+export function isDue(rule: Pick<Recurring, "day_of_month" | "active" | "last_run_month">, today: string): boolean {
+  const month = today.slice(0, 7);
+  if (!rule.active) return false;
+  if (rule.last_run_month && rule.last_run_month >= month) return false;
+  return Number(today.slice(8, 10)) >= dueDay(rule, month);
+}
+
+/**
+ * Adds this month's entry for every due rule. Safe to call often and from several places at once:
+ * each rule is "claimed" for the month with a conditional update before its entry is inserted.
+ * userId = undefined runs for every user (used by the daily cron).
+ */
+export async function runRecurring(userId?: string): Promise<number> {
+  const today = todayISO();
+  const month = today.slice(0, 7);
+  let q = supabase().from("recurring").select("*").eq("active", true);
+  if (userId) q = q.eq("user_id", userId);
+  const { data, error } = await q;
+  if (unavailable(error)) return 0;
+  if (error) throw new Error(error.message);
+
+  let added = 0;
+  for (const rule of ((data ?? []) as RawRecurring[]).map(toRecurring)) {
+    if (!isDue(rule, today)) continue;
+    const claim = await supabase()
+      .from("recurring")
+      .update({ last_run_month: month })
+      .eq("id", rule.id)
+      .or(`last_run_month.is.null,last_run_month.lt.${month}`)
+      .select("id");
+    if (claim.error) throw new Error(claim.error.message);
+    if (!claim.data?.length) continue; // another request already added it
+
+    const day = String(dueDay(rule, month)).padStart(2, "0");
+    const { error: insErr } = await supabase().from("entries").insert({
+      user_id: rule.user_id,
+      item: rule.item,
+      entry_date: `${month}-${day}`,
+      category_id: rule.category_id,
+      amount: rule.amount,
+      account_id: rule.account_id,
+      note: rule.note ? `${rule.note} · recurring` : "recurring",
+      payment_method: rule.payment_method,
+    });
+    if (insErr) {
+      // Give the month back so it's retried next time.
+      await supabase().from("recurring").update({ last_run_month: rule.last_run_month }).eq("id", rule.id);
+      throw new Error(insErr.message);
+    }
+    added++;
+  }
+  return added;
+}
+
+/** Page-load catch-up (once per request). Never breaks the page. */
+export const catchUpRecurring = cache(async (userId: string) => {
+  try {
+    return await runRecurring(userId);
+  } catch (e) {
+    console.error("recurring catch-up failed:", (e as Error).message);
+    return 0;
+  }
+});

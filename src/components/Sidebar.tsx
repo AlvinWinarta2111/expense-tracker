@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, LayoutDashboard, LogOut, PlusCircle, Wallet } from "lucide-react";
+import { BarChart3, CalendarClock, LayoutDashboard, LogOut, Plus, PlusCircle, Wallet } from "lucide-react";
 import { logoutAction } from "@/app/actions";
 import { BrandLogo } from "./BrandLogo";
 
@@ -10,6 +10,7 @@ const NAV = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
   { href: "/analytics", label: "Analytics", icon: BarChart3 },
   { href: "/accounts", label: "Accounts", icon: Wallet },
+  { href: "/plan", label: "Budgets & recurring", icon: CalendarClock },
   { href: "/add", label: "Add entry", icon: PlusCircle },
 ];
 
@@ -37,6 +38,9 @@ export function Sidebar({ user, currency }: { user: string; currency: string }) 
           <button className="nav-item" type="submit"><LogOut size={17} /> Log out</button>
         </form>
       </nav>
+      {path !== "/add" && (
+        <Link href="/add" className="fab" aria-label="Add entry"><Plus size={24} /></Link>
+      )}
       <div className="sidebar-bottom">
         <div className="user-card">
           <div className="avatar">{user.slice(0, 2).toUpperCase()}</div>
