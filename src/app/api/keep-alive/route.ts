@@ -1,4 +1,4 @@
-// Daily Vercel cron (see vercel.json, 03:00 UTC = 10:00 WIB):
+// Daily Vercel cron (see vercel.json, 08:05 UTC = 15:05 WIB, after a 15:00 payday):
 //  - adds any recurring entries that are due (also happens whenever someone opens the app)
 //  - touches Supabase so a free project doesn't pause from inactivity
 import { NextResponse } from "next/server";

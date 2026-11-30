@@ -1,6 +1,8 @@
 import { requireUser } from "@/lib/auth";
 import { getAccounts, getCategories, getEntries, todayISO } from "@/lib/data";
 import { formatCurrency } from "@/lib/format";
+import { getBudgets } from "@/lib/plan";
+import { spendingByCategory } from "@/lib/stats";
 import { DataError, PageHeader } from "@/components/ui";
 import { AddEntryPanel } from "./AddEntryPanel";
 
@@ -10,12 +12,15 @@ export default async function AddPage() {
 
   try {
     const accountsP = getAccounts(user);
-    const [categories, accounts, entries] = await Promise.all([getCategories(), accountsP, getEntries(user, accountsP)]);
+    const [categories, accounts, entries, budgets] = await Promise.all([getCategories(), accountsP, getEntries(user, accountsP), getBudgets(user)]);
     const balance = entries.reduce((s, e) => s + e.amount, 0);
+    // This month's budget and spending per category, for the "over budget" warning on the form.
+    const spent = new Map(spendingByCategory(entries, todayISO().slice(0, 7)).map((c) => [c.category_id, c.total]));
+    const budgetInfo = Object.fromEntries(budgets.budgets.map((b) => [b.category_id, { budget: b.amount, spent: spent.get(b.category_id) ?? 0 }]));
     return (
       <>
         {header}
-        <AddEntryPanel user={user} categories={categories} accounts={accounts} today={todayISO()} balanceLabel={formatCurrency(balance, user)} />
+        <AddEntryPanel user={user} categories={categories} accounts={accounts} today={todayISO()} balanceLabel={formatCurrency(balance, user)} budgetInfo={budgetInfo} />
       </>
     );
   } catch (e) {

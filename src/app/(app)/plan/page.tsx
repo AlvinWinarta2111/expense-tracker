@@ -58,18 +58,30 @@ export default async function PlanPage() {
   const recurringRows: RecurringRow[] = data.recurring.items.map((r) => {
     const thisMonthDone = (r.last_run_month ?? "") >= month;
     const nextMonth = thisMonthDone ? shiftMonth(month, 1) : month;
+    const name = (id: number | null) => (id ? accName.get(id) ?? "Archived account" : null);
     return {
       id: r.id,
       item: r.item,
       amount: r.amount,
       category: catName.get(r.category_id) ?? "—",
-      account: r.account_id ? accName.get(r.account_id) ?? "Archived account" : null,
+      account: name(r.account_id),
+      toAccount: name(r.to_account_id),
+      isTransfer: Boolean(r.to_account_id),
       day: r.day_of_month,
+      hour: r.hour,
       active: r.active,
       next: `${nextMonth}-${String(dueDay(r, nextMonth)).padStart(2, "0")}`,
       note: r.note,
     };
   });
+
+  // Monthly plan: expected income from recurring rules, minus automatic transfers (savings) and budgets.
+  const active = data.recurring.items.filter((r) => r.active);
+  const plan = {
+    income: active.filter((r) => !r.to_account_id && r.amount > 0).reduce((s, r) => s + r.amount, 0),
+    transfers: active.filter((r) => r.to_account_id).reduce((s, r) => s + Math.abs(r.amount), 0),
+    budgets: data.budgets.budgets.reduce((s, b) => s + b.amount, 0),
+  };
 
   return (
     <>
@@ -80,6 +92,7 @@ export default async function PlanPage() {
         today={today}
         budgets={budgetRows}
         recurring={recurringRows}
+        plan={plan}
         categories={data.categories}
         accounts={data.accounts}
       />

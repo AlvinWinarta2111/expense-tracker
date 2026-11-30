@@ -2,7 +2,7 @@
 
 import { useActionState, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarClock, Pause, Play, Plus, Save, Target, Trash2 } from "lucide-react";
+import { ArrowLeftRight, CalendarClock, Pause, Play, Plus, Save, Target, Trash2 } from "lucide-react";
 import { createRecurringAction, deleteRecurringAction, saveBudgetsAction, toggleRecurringAction } from "@/app/actions";
 import { AccountSelect } from "@/components/EntryForm";
 import { ErrorLine, Shell, useDone } from "@/components/Modal";
@@ -11,7 +11,23 @@ import { budgetTone } from "@/lib/stats";
 import type { AccountsState, Category } from "@/lib/types";
 
 export type BudgetRow = { id: number; name: string; color: string; budget: number; spent: number };
-export type RecurringRow = { id: number; item: string; amount: number; category: string; account: string | null; day: number; active: boolean; next: string; note: string };
+export type RecurringRow = {
+  id: number;
+  item: string;
+  amount: number;
+  category: string;
+  account: string | null;
+  toAccount: string | null;
+  isTransfer: boolean;
+  day: number;
+  hour: number;
+  active: boolean;
+  next: string;
+  note: string;
+};
+export type PlanSummary = { income: number; transfers: number; budgets: number };
+
+const timeLabel = (h: number) => (h ? ` from ${String(h).padStart(2, "0")}:00` : "");
 
 type Props = {
   user: string;
@@ -19,11 +35,12 @@ type Props = {
   today: string;
   budgets: BudgetRow[];
   recurring: RecurringRow[];
+  plan: PlanSummary;
   categories: Category[];
   accounts: AccountsState;
 };
 
-export function PlanPanel({ user, monthName, today, budgets, recurring, categories, accounts }: Props) {
+export function PlanPanel({ user, monthName, today, budgets, recurring, plan, categories, accounts }: Props) {
   const router = useRouter();
   const [toast, setToast] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -36,8 +53,23 @@ export function PlanPanel({ user, monthName, today, budgets, recurring, categori
     setTimeout(() => setToast(null), 2600);
   }
 
+  const unallocated = plan.income - plan.transfers - plan.budgets;
   return (
     <>
+      {plan.income > 0 && (
+        <section className="metric-strip">
+          <div className="metric-card green"><div className="metric-body"><span className="metric-label">Monthly income (recurring)</span><strong>{formatCurrency(plan.income, user)}</strong></div></div>
+          <div className="metric-card sage"><div className="metric-body"><span className="metric-label">Auto savings / transfers</span><strong>{formatCurrency(plan.transfers, user)}</strong><small>{plan.income ? `${Math.round((plan.transfers / plan.income) * 100)}% of income` : ""}</small></div></div>
+          <div className="metric-card maroon"><div className="metric-body"><span className="metric-label">Budgets total</span><strong>{formatCurrency(plan.budgets, user)}</strong></div></div>
+          <div className={`metric-card ${unallocated < 0 ? "maroon" : "amber"}`}>
+            <div className="metric-body">
+              <span className="metric-label">{unallocated < 0 ? "Over-planned by" : "Unallocated buffer"}</span>
+              <strong>{formatCurrency(Math.abs(unallocated), user)}</strong>
+              <small>{unallocated < 0 ? "budgets + savings exceed income" : "for surprises; move what's left to savings at month end"}</small>
+            </div>
+          </div>
+        </section>
+      )}
       <BudgetsPanel user={user} monthName={monthName} rows={budgets} onSaved={flash} />
 
       <section className="panel">
@@ -52,17 +84,19 @@ export function PlanPanel({ user, monthName, today, budgets, recurring, categori
           <div className="recent-list">
             {recurring.map((r) => (
               <div key={r.id} className={`recent-row ${r.active ? "" : "paused"}`}>
-                <span className="recent-icon" style={{ background: r.amount > 0 ? "var(--green)" : "var(--maroon)" }}><CalendarClock size={14} /></span>
+                <span className="recent-icon" style={{ background: r.isTransfer ? "#8A8A84" : r.amount > 0 ? "var(--green)" : "var(--maroon)" }}>
+                  {r.isTransfer ? <ArrowLeftRight size={14} /> : <CalendarClock size={14} />}
+                </span>
                 <span className="recent-copy">
                   <b>{r.item}</b>
                   <small>
-                    {r.category} · every month on day {r.day}
-                    {r.account ? ` · ${r.account}` : ""}
+                    {r.isTransfer ? `Transfer · ${r.account} → ${r.toAccount}` : `${r.category}${r.account ? ` · ${r.account}` : ""}`}
+                    {` · day ${r.day}${r.day >= 29 ? " (or last day)" : ""}${timeLabel(r.hour)}`}
                     {r.active ? ` · next ${formatDate(r.next)}` : " · paused"}
                   </small>
                 </span>
-                <span className={`amount ${r.amount > 0 ? "pos" : "neg"}`}>
-                  {r.amount > 0 ? "+" : "−"}
+                <span className={`amount ${r.isTransfer ? "" : r.amount > 0 ? "pos" : "neg"}`}>
+                  {r.isTransfer ? "" : r.amount > 0 ? "+" : "−"}
                   {formatCurrency(Math.abs(r.amount), user)}
                 </span>
                 <button
@@ -187,7 +221,9 @@ function RecurringModal({
   const symbol = currencyFor(user).symbol;
   const isJpy = user === "jpy";
   const [categoryId, setCategoryId] = useState(categories.find((c) => !c.is_income)?.id ?? categories[0]?.id ?? 0);
-  const [direction, setDirection] = useState<"Expense" | "Income">("Expense");
+  const [direction, setDirection] = useState<"Expense" | "Income" | "Transfer">("Expense");
+  const isTransfer = direction === "Transfer";
+  const list = accounts.accounts;
   const [day, setDay] = useState(Number(today.slice(8, 10)));
   const cat = categories.find((c) => c.id === categoryId);
   const passed = Number(today.slice(8, 10)) > day;
@@ -196,36 +232,48 @@ function RecurringModal({
     <Shell kicker="New recurring entry" title="Repeats every month" onClose={onClose}>
       <form action={action}>
         <div className="form-grid">
-          <label className="field span-2">
-            Item
-            <input name="item" placeholder="e.g. Kos rent, Netflix, Salary" required maxLength={200} autoFocus />
-          </label>
-          <label className="field">
-            Category
-            <select
-              name="category_id"
-              value={categoryId}
-              onChange={(e) => {
-                const id = Number(e.target.value);
-                setCategoryId(id);
-                const c = categories.find((x) => x.id === id);
-                if (c) setDirection(c.is_income ? "Income" : "Expense");
-              }}
-            >
-              {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-          </label>
-          <div className="field">
+          <div className="field span-2">
             Type
             <div className="segmented">
-              {(["Expense", "Income"] as const).map((d) => (
+              {(["Expense", "Income", "Transfer"] as const).map((d) => (
                 <label key={d}>
-                  <input type="radio" name="direction" value={d} checked={direction === d} onChange={() => setDirection(d)} />
-                  <span className={d === "Income" ? "income" : ""}>{d}</span>
+                  <input
+                    type="radio"
+                    name="direction"
+                    value={d}
+                    checked={direction === d}
+                    onChange={() => {
+                      setDirection(d);
+                      const c = categories.find((x) => (d === "Income" ? x.is_income : !x.is_income));
+                      if (d !== "Transfer" && c && Boolean(cat?.is_income) !== (d === "Income")) setCategoryId(c.id);
+                    }}
+                  />
+                  <span className={d === "Income" ? "income" : ""}>{d === "Transfer" ? "Transfer / savings" : d}</span>
                 </label>
               ))}
             </div>
           </div>
+          <label className="field span-2">
+            {isTransfer ? "Name" : "Item"}
+            <input name="item" placeholder={isTransfer ? "e.g. Monthly savings" : "e.g. Spotify, Claude Pro, Salary"} required maxLength={200} autoFocus />
+          </label>
+          {!isTransfer && (
+            <label className="field">
+              Category
+              <select
+                name="category_id"
+                value={categoryId}
+                onChange={(e) => {
+                  const id = Number(e.target.value);
+                  setCategoryId(id);
+                  const c = categories.find((x) => x.id === id);
+                  if (c) setDirection(c.is_income ? "Income" : "Expense");
+                }}
+              >
+                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>
+          )}
           <label className="field">
             Amount
             <span className="amount-input">
@@ -233,6 +281,18 @@ function RecurringModal({
               <input name="amount" type="number" min={0} step="any" placeholder="0" required />
             </span>
           </label>
+          {accounts.ready && (
+            <label className="field">
+              {isTransfer ? "From" : direction === "Expense" ? "Paid from" : "Received into"}
+              <AccountSelect name="account_id" accounts={list} defaultValue={(list.find((a) => a.kind !== "points") ?? list[0])?.id ?? null} allowUnassigned={!isTransfer} />
+            </label>
+          )}
+          {isTransfer && accounts.ready && (
+            <label className="field">
+              To
+              <AccountSelect name="to_account_id" accounts={list} defaultValue={(list.find((a) => /sav|tabung/i.test(a.name)) ?? list[1] ?? list[0])?.id ?? null} allowUnassigned={false} />
+            </label>
+          )}
           <label className="field">
             Day of the month
             <select name="day_of_month" value={day} onChange={(e) => setDay(Number(e.target.value))}>
@@ -241,13 +301,16 @@ function RecurringModal({
               ))}
             </select>
           </label>
-          {accounts.ready && (
-            <label className="field">
-              {direction === "Expense" ? "Paid from" : "Received into"}
-              <AccountSelect name="account_id" accounts={accounts.accounts} defaultValue={(accounts.accounts.find((a) => a.kind !== "points") ?? accounts.accounts[0])?.id ?? null} />
-            </label>
-          )}
-          {isJpy && (
+          <label className="field">
+            Earliest time
+            <select name="hour" defaultValue={0}>
+              <option value={0}>Any time that day</option>
+              {Array.from({ length: 23 }, (_, i) => i + 1).map((h) => (
+                <option key={h} value={h}>From {String(h).padStart(2, "0")}:00 WIB</option>
+              ))}
+            </select>
+          </label>
+          {isJpy && !isTransfer && (
             <div className="field">
               Payment method
               <div className="segmented">
@@ -271,7 +334,10 @@ function RecurringModal({
             <input type="checkbox" name="add_now" value="1" /> Day {day} has already passed this month: add this month&apos;s entry now too
           </label>
         )}
-        <p className="form-hint">It&apos;s added automatically on that day (checked daily and whenever you open the app). Pause or delete it any time.</p>
+        <p className="form-hint">
+          {isTransfer ? "Moves the money between your accounts on that day; it isn't counted as spending. " : "It's added automatically on that day. "}
+          Checked daily at about 15:05 WIB and whenever you open the app. Pause or delete it any time.
+        </p>
         <ErrorLine state={state} />
         <div className="form-actions">
           <button type="button" className="ghost-button" onClick={onClose}>Cancel</button>

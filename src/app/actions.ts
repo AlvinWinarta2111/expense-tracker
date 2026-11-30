@@ -395,38 +395,55 @@ export async function saveBudgetsAction(_prev: ActionResult | null, form: FormDa
 
 export async function createRecurringAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
   const user = await requireUser();
-  // Same validation as a normal entry; the date isn't used for rules.
-  const fields = new FormData();
-  form.forEach((v, k) => fields.append(k, v));
-  fields.set("entry_date", "2000-01-01");
-  const b = parseBase(fields, user);
-  if (typeof b === "string") return fail(b);
+  const isTransfer = String(form.get("direction") ?? "") === "Transfer";
   const day = Number(form.get("day_of_month"));
+  const hour = Number(form.get("hour") ?? 0);
   if (!Number.isInteger(day) || day < 1 || day > 31) return fail("Pick a day between 1 and 31.");
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23) return fail("Pick a valid time.");
   const acc = await getAccounts(user);
   const accountId = pickAccount(form.get("account_id"), acc);
   if (accountId === "invalid") return fail("Pick a valid account.");
-  const category = (await getCategories()).find((c) => c.id === b.category_id);
-  if (!category) return fail("Pick a category.");
+
+  let rule: { item: string; category_id: number; amount: number; to_account_id: number | null; note: string; payment_method: string | null };
+  if (isTransfer) {
+    // e.g. monthly savings: moves money between two accounts; not income or spending.
+    const item = String(form.get("item") ?? "").trim();
+    const amount = money(form, "amount");
+    const toId = pickAccount(form.get("to_account_id"), acc);
+    if (!item) return fail("Give it a name, e.g. Monthly savings.");
+    if (!amount || Number.isNaN(amount)) return fail("Enter an amount.");
+    if (typeof accountId !== "number" || typeof toId !== "number") return fail("Pick both accounts.");
+    if (accountId === toId) return fail("Pick two different accounts.");
+    const { transfer } = await getSystemCategories();
+    if (!transfer) return fail("Transfer category is missing. Run the accounts migration first.");
+    rule = { item, category_id: transfer.id, amount, to_account_id: toId, note: String(form.get("note") ?? "").trim(), payment_method: null };
+  } else {
+    // Same validation as a normal entry; the date isn't used for rules.
+    const fields = new FormData();
+    form.forEach((v, k) => fields.append(k, v));
+    fields.set("entry_date", "2000-01-01");
+    const b = parseBase(fields, user);
+    if (typeof b === "string") return fail(b);
+    const category = (await getCategories()).find((c) => c.id === b.category_id);
+    if (!category) return fail("Pick a category.");
+    rule = { item: b.item, category_id: b.category_id, amount: b.direction === "Income" ? b.gross : -b.gross, to_account_id: null, note: b.note, payment_method: b.pm };
+  }
 
   // Unless "add this month now" is ticked, a day that has already passed this month starts next month.
   const today = todayISO();
   const month = today.slice(0, 7);
   const addNow = form.get("add_now") === "1";
-  const passed = Number(today.slice(8, 10)) > day; // today itself still counts as due
+  const passed = Number(today.slice(8, 10)) > day; // today itself still counts as due (from its time)
 
   try {
     await insertRecurring(user, {
-      item: b.item,
-      category_id: b.category_id,
-      amount: b.direction === "Income" ? b.gross : -b.gross,
+      ...rule,
       account_id: accountId ?? null,
       day_of_month: day,
-      note: b.note,
-      payment_method: b.pm,
+      hour,
       last_run_month: passed && !addNow ? month : null,
     });
-    await runRecurring(user); // adds it now if it's due today (or "add this month" was ticked)
+    await runRecurring(user); // adds it now if it's due (or "add this month" was ticked)
   } catch (e) {
     return fail((e as Error).message);
   }

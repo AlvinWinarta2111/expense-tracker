@@ -7,6 +7,8 @@ import type { ActionResult } from "@/app/actions";
 import { currencyFor, formatCurrency } from "@/lib/format";
 import type { Account, AccountsState, Category, Entry } from "@/lib/types";
 
+export type BudgetInfo = Record<number, { budget: number; spent: number }>;
+
 type Props = {
   user: string;
   categories: Category[];
@@ -17,6 +19,7 @@ type Props = {
   submitLabel?: string;
   onDone?: (result: ActionResult) => void;
   onCancel?: () => void;
+  budgetInfo?: BudgetInfo; // add mode: this month's budget per category, for the over-budget warning
 };
 
 export function AccountSelect({
@@ -58,7 +61,7 @@ const num = (s: string) => {
   return Number.isFinite(n) && n > 0 ? n : 0;
 };
 
-export function EntryForm({ user, categories, accounts, today, action, entry, submitLabel = "Save", onDone, onCancel }: Props) {
+export function EntryForm({ user, categories, accounts, today, action, entry, submitLabel = "Save", onDone, onCancel, budgetInfo }: Props) {
   const [state, formAction, pending] = useActionState(action, null);
   const formRef = useRef<HTMLFormElement>(null);
   const isJpy = user === "jpy";
@@ -128,6 +131,9 @@ export function EntryForm({ user, categories, accounts, today, action, entry, su
   const cb = num(cashback);
   const pt = num(points);
   const tooManyPoints = pt > gross && gross > 0;
+  const budget = !entry && direction === "Expense" ? budgetInfo?.[categoryId] : undefined;
+  const left = budget ? budget.budget - budget.spent : 0;
+  const after = budget ? left - gross : 0;
 
   return (
     <form ref={formRef} action={formAction}>
@@ -201,6 +207,22 @@ export function EntryForm({ user, categories, accounts, today, action, entry, su
           <input name="note" defaultValue={entry?.note ?? ""} maxLength={500} />
         </label>
       </div>
+
+      {budget && (
+        <div className={`budget-hint ${after < 0 ? "over" : left - gross < budget.budget * 0.2 ? "warn" : ""}`} role="status">
+          {after < 0 ? (
+            <>
+              <b>Over budget:</b> this puts {cat?.name} {formatCurrency(-after, user)} over its {formatCurrency(budget.budget, user)} monthly budget
+              {left > 0 ? ` (only ${formatCurrency(left, user)} left).` : " (already used up)."}
+            </>
+          ) : (
+            <>
+              <b>{cat?.name} budget:</b> {formatCurrency(Math.max(left, 0), user)} left of {formatCurrency(budget.budget, user)} this month
+              {gross > 0 ? ` → ${formatCurrency(after, user)} after this.` : "."}
+            </>
+          )}
+        </div>
+      )}
 
       {showAccounts && !list.length && (
         <p className="form-hint">

@@ -233,6 +233,9 @@ table.entries input[type="checkbox"] { accent-color: var(--green); width: 15px; 
 .amount-input { position: relative; }
 .amount-input em { text-transform: none; letter-spacing: normal; position: absolute; left: 11px; top: 50%; transform: translateY(-50%); font-style: normal; font-size: 12px; color: var(--muted); font-weight: 700; }
 .amount-input input { padding-left: 38px; font-family: var(--mono); }
+.budget-hint { margin-top: 14px; border-radius: 9px; padding: 10px 12px; font-size: 12px; line-height: 1.5; background: var(--green-soft); color: var(--green-dark); }
+.budget-hint.warn { background: #f6ead7; color: #6d4716; }
+.budget-hint.over { background: var(--maroon-soft); color: var(--maroon); }
 .form-hint { color: var(--muted); font-size: 11px; line-height: 1.55; margin: 12px 0 0; }
 .form-hint a { color: var(--maroon); font-weight: 700; text-decoration: underline; }
 .extras { margin-top: 16px; border: 1px solid var(--line); border-radius: 11px; padding: 0 14px; background: #fbfaf6; }

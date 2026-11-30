@@ -3,14 +3,14 @@
 import { useState } from "react";
 import { CheckCircle2, Wallet } from "lucide-react";
 import { addEntryAction, type SavedSummary } from "@/app/actions";
-import { EntryForm } from "@/components/EntryForm";
+import { EntryForm, type BudgetInfo } from "@/components/EntryForm";
 import { MetricCard } from "@/components/ui";
 import { formatCurrency, formatDate } from "@/lib/format";
 import type { AccountsState, Category } from "@/lib/types";
 
-type Props = { user: string; categories: Category[]; accounts: AccountsState; today: string; balanceLabel: string };
+type Props = { user: string; categories: Category[]; accounts: AccountsState; today: string; balanceLabel: string; budgetInfo: BudgetInfo };
 
-export function AddEntryPanel({ user, categories, accounts, today, balanceLabel }: Props) {
+export function AddEntryPanel({ user, categories, accounts, today, balanceLabel, budgetInfo }: Props) {
   const [saved, setSaved] = useState<SavedSummary | null>(null);
 
   return (
@@ -27,7 +27,7 @@ export function AddEntryPanel({ user, categories, accounts, today, balanceLabel 
           </div>
         </div>
         <div className="panel-body">
-          <EntryForm user={user} categories={categories} accounts={accounts} today={today} action={addEntryAction} onDone={(r) => setSaved(r.saved ?? null)} />
+          <EntryForm user={user} categories={categories} accounts={accounts} today={today} action={addEntryAction} budgetInfo={budgetInfo} onDone={(r) => setSaved(r.saved ?? null)} />
         </div>
       </section>
 
