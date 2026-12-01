@@ -34,6 +34,8 @@ export type SavedSummary = {
   cashbackAccount: string | null;
   points: number;
   pointsAccount: string | null;
+  topup: number; // moved into the paying account just before paying (a transfer, not spending)
+  topupAccount: string | null;
 };
 
 export type ActionResult = { ok: boolean; error?: string; saved?: SavedSummary; message?: string };
@@ -139,9 +141,28 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
   if (points && typeof pointsAccount !== "number") return fail("Pick which account the points were paid from.");
   if (cashback && typeof cashbackAccount !== "number") return fail("Pick which account the cashback went into.");
 
-  const link = cashback || points ? randomUUID() : undefined;
+  // "Top up first": money moved into the paying account right before paying (e.g. bank → e-wallet).
+  const topup = b.direction === "Expense" ? money(form, "topup_amount") : 0;
+  if (Number.isNaN(topup)) return fail("Top-up amount must be a number.");
+  const topupAccount = topup ? pickAccount(form.get("topup_account_id"), acc) : null;
+  if (topup) {
+    if (!acc.ready) return fail("Top-ups need accounts. Run the accounts migration first.");
+    if (typeof accountId !== "number") return fail("Pick the account you paid from, so the top-up has somewhere to go.");
+    if (typeof topupAccount !== "number") return fail("Pick which account the top-up came from.");
+    if (topupAccount === accountId) return fail("The top-up has to come from a different account than the one you paid from.");
+  }
+
+  // Everything saved by one action shares a link_id, so deleting any of it deletes all of it.
+  const link = cashback || points || topup ? randomUUID() : undefined;
   const common = { entry_date: b.entry_date, link_id: link };
   const rows: EntryRow[] = [];
+
+  if (topup > 0) {
+    const { transfer } = await getSystemCategories();
+    if (!transfer) return fail("Transfer category is missing. Run the accounts migration first.");
+    const t = { ...common, item: `Transfer · ${accountName(acc, topupAccount as number)} → ${accountName(acc, accountId as number)}`, category_id: transfer.id, note: `top-up for ${b.item}`, payment_method: null };
+    rows.push({ ...t, amount: -topup, account_id: topupAccount as number }, { ...t, amount: topup, account_id: accountId as number });
+  }
 
   if (b.direction === "Income") {
     rows.push({ ...common, item: b.item, category_id: b.category_id, amount: b.gross, note: b.note, payment_method: b.pm, account_id: accountId });
@@ -188,6 +209,8 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
       cashbackAccount: accountName(acc, cashbackAccount as number | null),
       points,
       pointsAccount: accountName(acc, pointsAccount as number | null),
+      topup,
+      topupAccount: topup ? accountName(acc, topupAccount as number) : null,
     },
   };
 }

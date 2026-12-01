@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useActionState, useEffect, useRef, useState } from "react";
-import { AlertCircle, Coins, Save } from "lucide-react";
+import { AlertCircle, ArrowRightLeft, Coins, Save } from "lucide-react";
 import type { ActionResult } from "@/app/actions";
 import { currencyFor, formatCurrency } from "@/lib/format";
 import type { Account, AccountsState, Category, Entry } from "@/lib/types";
@@ -20,6 +20,7 @@ type Props = {
   onDone?: (result: ActionResult) => void;
   onCancel?: () => void;
   budgetInfo?: BudgetInfo; // add mode: this month's budget per category, for the over-budget warning
+  balances?: Record<number, number>; // add mode: current balance per account, to suggest a top-up
 };
 
 export function AccountSelect({
@@ -61,7 +62,7 @@ const num = (s: string) => {
   return Number.isFinite(n) && n > 0 ? n : 0;
 };
 
-export function EntryForm({ user, categories, accounts, today, action, entry, submitLabel = "Save", onDone, onCancel, budgetInfo }: Props) {
+export function EntryForm({ user, categories, accounts, today, action, entry, submitLabel = "Save", onDone, onCancel, budgetInfo, balances }: Props) {
   const [state, formAction, pending] = useActionState(action, null);
   const formRef = useRef<HTMLFormElement>(null);
   const isJpy = user === "jpy";
@@ -84,6 +85,9 @@ export function EntryForm({ user, categories, accounts, today, action, entry, su
   const [mainAcc, setMainAcc] = useState(mainDefault == null ? "" : String(mainDefault));
   const [cbAcc, setCbAcc] = useState(pointsDefault == null ? "" : String(pointsDefault));
   const [ptAcc, setPtAcc] = useState(pointsDefault == null ? "" : String(pointsDefault));
+  const [topup, setTopup] = useState("");
+  const topupDefault = (list.find((a) => a.kind === "bank" && a.id !== mainDefault) ?? list.find((a) => a.kind !== "points" && a.id !== mainDefault))?.id ?? null;
+  const [topupAcc, setTopupAcc] = useState(topupDefault == null ? "" : String(topupDefault));
 
   // New entries start with the category and account you used last time (per user, on this device).
   const memoryKey = `ems:last:${user}`;
@@ -116,6 +120,7 @@ export function EntryForm({ user, categories, accounts, today, action, entry, su
         setAmount("");
         setCashback("");
         setPoints("");
+        setTopup("");
       }
       onDone?.(state);
     }
@@ -130,7 +135,13 @@ export function EntryForm({ user, categories, accounts, today, action, entry, su
   const gross = num(amount);
   const cb = num(cashback);
   const pt = num(points);
+  const tp = num(topup);
   const tooManyPoints = pt > gross && gross > 0;
+  const topupSameAccount = tp > 0 && topupAcc === mainAcc;
+  const topupNoTarget = tp > 0 && !mainAcc;
+  // How much the paying account is short for its part of the bill (the rest is paid with points).
+  const mainBalance = mainAcc && balances ? balances[Number(mainAcc)] ?? 0 : null;
+  const shortfall = mainBalance !== null && gross > 0 ? Math.max(Math.round((gross - pt - mainBalance) * 100) / 100, 0) : 0;
   const budget = !entry && direction === "Expense" ? budgetInfo?.[categoryId] : undefined;
   const left = budget ? budget.budget - budget.spent : 0;
   const after = budget ? left - gross : 0;
@@ -262,26 +273,69 @@ export function EntryForm({ user, categories, accounts, today, action, entry, su
           ) : (
             <p className="form-hint">Enter the full bill above. Points are counted 1 point = {symbol} 1.</p>
           )}
-          {gross > 0 && (cb > 0 || pt > 0) && (
-            <div className={`split-summary ${tooManyPoints ? "bad" : ""}`}>
-              {tooManyPoints ? (
-                <>Points used can&apos;t be more than the bill.</>
-              ) : (
-                <>
-                  <div className="head">
-                    <span>Spending recorded</span>
-                    <b>{formatCurrency(gross, user)}</b>
-                  </div>
-                  {gross - pt > 0 && (
-                    <div><span>From {nameOf(mainAcc)}</span><b>−{formatCurrency(gross - pt, user)}</b></div>
-                  )}
-                  {pt > 0 && <div><span>From {nameOf(ptAcc)}</span><b>−{formatCurrency(pt, user)}</b></div>}
-                  {cb > 0 && <div className="in"><span>Cashback into {nameOf(cbAcc)}</span><b>+{formatCurrency(cb, user)}</b></div>}
-                </>
-              )}
-            </div>
-          )}
         </details>
+      )}
+
+      {showExtras && list.length > 1 && (
+        <details className="extras">
+          <summary><ArrowRightLeft size={15} /> Top up first</summary>
+          <div className="form-grid">
+            <label className="field">
+              Top up from
+              <AccountSelect name="topup_account_id" accounts={list} value={topupAcc} onChange={setTopupAcc} allowUnassigned={false} />
+            </label>
+            <label className="field">
+              Top-up amount
+              <span className="amount-input">
+                <em>{symbol}</em>
+                <input name="topup_amount" type="number" inputMode="decimal" min={0} step="any" placeholder="0" value={topup} onChange={(e) => setTopup(e.target.value)} />
+              </span>
+            </label>
+          </div>
+          <p className="form-hint">
+            For when you move money into {mainAcc ? nameOf(mainAcc) : "the paying account"} right before paying (e.g. bank → e-wallet). It&apos;s saved as a transfer, not spending.
+            {mainBalance !== null && gross > 0 && (
+              <>
+                {" "}{nameOf(mainAcc)} has {formatCurrency(mainBalance, user)}
+                {shortfall > 0 ? (
+                  <>
+                    , {formatCurrency(shortfall, user)} short.{" "}
+                    <button type="button" className="link-button" onClick={() => setTopup(String(shortfall))}>Top up {formatCurrency(shortfall, user)}</button>
+                    {" · "}
+                    <button type="button" className="link-button" onClick={() => setTopup(String(gross - pt))}>Top up the full {formatCurrency(gross - pt, user)}</button>
+                  </>
+                ) : (
+                  <>, enough for this bill.</>
+                )}
+              </>
+            )}
+          </p>
+          {topupSameAccount && <p className="form-hint bad">Pick a different account than the one you paid from.</p>}
+          {topupNoTarget && <p className="form-hint bad">Pick the account you paid from (above) so the top-up has somewhere to go.</p>}
+        </details>
+      )}
+
+      {gross > 0 && (cb > 0 || pt > 0 || tp > 0) && (
+        <div className={`split-summary ${tooManyPoints ? "bad" : ""}`}>
+          {tooManyPoints ? (
+            <>Points used can&apos;t be more than the bill.</>
+          ) : (
+            <>
+              <div className="head">
+                <span>Spending recorded</span>
+                <b>{formatCurrency(gross, user)}</b>
+              </div>
+              {tp > 0 && (
+                <div className="move"><span>Top up {nameOf(topupAcc)} → {nameOf(mainAcc)}</span><b>{formatCurrency(tp, user)}</b></div>
+              )}
+              {gross - pt > 0 && (
+                <div><span>From {nameOf(mainAcc)}</span><b>−{formatCurrency(gross - pt, user)}</b></div>
+              )}
+              {pt > 0 && <div><span>From {nameOf(ptAcc)}</span><b>−{formatCurrency(pt, user)}</b></div>}
+              {cb > 0 && <div className="in"><span>Cashback into {nameOf(cbAcc)}</span><b>+{formatCurrency(cb, user)}</b></div>}
+            </>
+          )}
+        </div>
       )}
 
       {state?.error && (
@@ -290,7 +344,7 @@ export function EntryForm({ user, categories, accounts, today, action, entry, su
 
       <div className="form-actions">
         {onCancel && <button type="button" className="ghost-button" onClick={onCancel}>Cancel</button>}
-        <button type="submit" className="primary-button" disabled={pending || tooManyPoints}>
+        <button type="submit" className="primary-button" disabled={pending || tooManyPoints || topupSameAccount || topupNoTarget}>
           <Save size={15} /> {pending ? "Saving…" : submitLabel}
         </button>
       </div>

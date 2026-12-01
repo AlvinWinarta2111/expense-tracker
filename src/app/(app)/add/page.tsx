@@ -14,13 +14,16 @@ export default async function AddPage() {
     const accountsP = getAccounts(user);
     const [categories, accounts, entries, budgets] = await Promise.all([getCategories(), accountsP, getEntries(user, accountsP), getBudgets(user)]);
     const balance = entries.reduce((s, e) => s + e.amount, 0);
+    // Balance per account, so the form can suggest a top-up when the paying account is short.
+    const balances: Record<number, number> = {};
+    for (const e of entries) if (e.account_id !== null) balances[e.account_id] = (balances[e.account_id] ?? 0) + e.amount;
     // This month's budget and spending per category, for the "over budget" warning on the form.
     const spent = new Map(spendingByCategory(entries, todayISO().slice(0, 7)).map((c) => [c.category_id, c.total]));
     const budgetInfo = Object.fromEntries(budgets.budgets.map((b) => [b.category_id, { budget: b.amount, spent: spent.get(b.category_id) ?? 0 }]));
     return (
       <>
         {header}
-        <AddEntryPanel user={user} categories={categories} accounts={accounts} today={todayISO()} balanceLabel={formatCurrency(balance, user)} budgetInfo={budgetInfo} />
+        <AddEntryPanel user={user} categories={categories} accounts={accounts} today={todayISO()} balanceLabel={formatCurrency(balance, user)} budgetInfo={budgetInfo} balances={balances} />
       </>
     );
   } catch (e) {

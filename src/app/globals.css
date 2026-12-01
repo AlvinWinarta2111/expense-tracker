@@ -238,6 +238,8 @@ table.entries input[type="checkbox"] { accent-color: var(--green); width: 15px; 
 .budget-hint.over { background: var(--maroon-soft); color: var(--maroon); }
 .form-hint { color: var(--muted); font-size: 11px; line-height: 1.55; margin: 12px 0 0; }
 .form-hint a { color: var(--maroon); font-weight: 700; text-decoration: underline; }
+.form-hint.bad { color: var(--maroon); font-weight: 700; }
+.link-button { border: 0; background: none; padding: 0; font: inherit; color: var(--maroon); font-weight: 700; text-decoration: underline; cursor: pointer; }
 .extras { margin-top: 16px; border: 1px solid var(--line); border-radius: 11px; padding: 0 14px; background: #fbfaf6; }
 .extras[open] { padding-bottom: 14px; }
 .extras summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; padding: 12px 0; font-size: 12px; font-weight: 800; color: var(--maroon-dark); }
@@ -253,6 +255,8 @@ table.entries input[type="checkbox"] { accent-color: var(--green); width: 15px; 
 .split-summary .head { border-bottom: 1px dashed var(--line); padding-bottom: 6px; }
 .split-summary .head span { color: var(--ink); font-weight: 700; }
 .split-summary .in b { color: var(--green); }
+.split-summary .move { padding-bottom: 6px; border-bottom: 1px dashed var(--line); }
+.split-summary .move b { color: var(--muted); }
 .split-summary.bad { background: var(--maroon-soft); color: var(--maroon); border-color: transparent; }
 .form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; padding-top: 17px; border-top: 1px solid var(--line); }
 .form-error { display: flex; gap: 7px; align-items: center; background: var(--maroon-soft); color: var(--maroon); border-radius: 8px; padding: 10px 12px; font-size: 12px; margin-top: 14px; }

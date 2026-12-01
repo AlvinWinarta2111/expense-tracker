@@ -26,6 +26,7 @@ How money is recorded:
 | Bill Rp 100.000, paid from BCA, earned Rp 5.000 Shopee Koin | BCA −100.000 (Shopping) · Shopee Koin +5.000 (Cashback) |
 | Same bill, but Rp 10.000 of it paid with Shopee Koin | BCA −90.000 · Shopee Koin −10.000 (both Shopping) · Shopee Koin +5.000 (Cashback) |
 | Top up GoPay Rp 200.000 from BCA | BCA −200.000 · GoPay +200.000 (Transfer) |
+| Bill Rp 103.000 from Octo Pay, with **Top up first** Rp 103.000 from Octo Savers | Octo Savers −103.000 · Octo Pay +103.000 (Transfer) · Octo Pay −103.000 (bill), all linked |
 | New account with a starting balance | new account +x (opening balance, not income). If older entries without an account exist, it's taken from "Unassigned" first |
 
 - **Spent** = full bill price (including the part paid with points). **Cashback** is shown on its own. **Saved** = income − spent + cashback, which is the same result as the old "bill minus cashback" method.

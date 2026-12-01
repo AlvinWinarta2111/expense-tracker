@@ -8,9 +8,9 @@ import { MetricCard } from "@/components/ui";
 import { formatCurrency, formatDate } from "@/lib/format";
 import type { AccountsState, Category } from "@/lib/types";
 
-type Props = { user: string; categories: Category[]; accounts: AccountsState; today: string; balanceLabel: string; budgetInfo: BudgetInfo };
+type Props = { user: string; categories: Category[]; accounts: AccountsState; today: string; balanceLabel: string; budgetInfo: BudgetInfo; balances: Record<number, number> };
 
-export function AddEntryPanel({ user, categories, accounts, today, balanceLabel, budgetInfo }: Props) {
+export function AddEntryPanel({ user, categories, accounts, today, balanceLabel, budgetInfo, balances }: Props) {
   const [saved, setSaved] = useState<SavedSummary | null>(null);
 
   return (
@@ -27,7 +27,7 @@ export function AddEntryPanel({ user, categories, accounts, today, balanceLabel,
           </div>
         </div>
         <div className="panel-body">
-          <EntryForm user={user} categories={categories} accounts={accounts} today={today} action={addEntryAction} budgetInfo={budgetInfo} onDone={(r) => setSaved(r.saved ?? null)} />
+          <EntryForm user={user} categories={categories} accounts={accounts} today={today} action={addEntryAction} budgetInfo={budgetInfo} balances={balances} onDone={(r) => setSaved(r.saved ?? null)} />
         </div>
       </section>
 
@@ -47,6 +47,12 @@ export function AddEntryPanel({ user, categories, accounts, today, balanceLabel,
             </div>
             {(saved.account || saved.points > 0 || saved.cashback > 0) && (
               <div className="split-summary" style={{ textAlign: "left", marginBottom: 18 }}>
+                {saved.topup > 0 && (
+                  <div className="move">
+                    <span>Top up {saved.topupAccount} → {saved.account}</span>
+                    <b>{formatCurrency(saved.topup, user)}</b>
+                  </div>
+                )}
                 {Math.abs(saved.amount) - saved.points > 0 && saved.account && (
                   <div>
                     <span>{saved.amount > 0 ? "Into" : "From"} {saved.account}</span>
