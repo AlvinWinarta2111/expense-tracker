@@ -19,11 +19,21 @@ export default async function AddPage() {
     for (const e of entries) if (e.account_id !== null) balances[e.account_id] = (balances[e.account_id] ?? 0) + e.amount;
     // This month's budget and spending per category, for the "over budget" warning on the form.
     const spent = new Map(spendingByCategory(entries, todayISO().slice(0, 7)).map((c) => [c.category_id, c.total]));
+    // Names you've paid for before (latest first), for the "Paid for others" autocomplete.
+    const people: string[] = [];
+    const seen = new Set<string>();
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const name = entries[i].counterparty?.trim();
+      if (name && !seen.has(name.toLowerCase())) {
+        seen.add(name.toLowerCase());
+        people.push(name);
+      }
+    }
     const budgetInfo = Object.fromEntries(budgets.budgets.map((b) => [b.category_id, { budget: b.amount, spent: spent.get(b.category_id) ?? 0 }]));
     return (
       <>
         {header}
-        <AddEntryPanel user={user} categories={categories} accounts={accounts} today={todayISO()} balanceLabel={formatCurrency(balance, user)} budgetInfo={budgetInfo} balances={balances} />
+        <AddEntryPanel user={user} categories={categories} accounts={accounts} today={todayISO()} balanceLabel={formatCurrency(balance, user)} budgetInfo={budgetInfo} balances={balances} people={people} />
       </>
     );
   } catch (e) {

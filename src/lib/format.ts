@@ -71,6 +71,7 @@ export const ACCOUNT_KINDS = [
 ] as const;
 
 export function accountKindLabel(kind: string): string {
+  if (kind === "receivable") return "Owed to you";
   return ACCOUNT_KINDS.find((k) => k.value === kind)?.label ?? kind;
 }
 
@@ -80,6 +81,7 @@ export const ACCOUNT_KIND_COLORS: Record<string, string> = {
   cash: "#a96f26",
   points: "#D98A2B",
   credit: "#6b1f2a",
+  receivable: "#7A6BC9",
 };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

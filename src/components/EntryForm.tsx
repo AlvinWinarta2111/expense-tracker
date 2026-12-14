@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useActionState, useEffect, useRef, useState } from "react";
-import { AlertCircle, ArrowRightLeft, Coins, Save } from "lucide-react";
+import { AlertCircle, ArrowRightLeft, Coins, HandCoins, Plus, Save, X } from "lucide-react";
 import type { ActionResult } from "@/app/actions";
 import { currencyFor, formatCurrency } from "@/lib/format";
+import { evenShare, round2 } from "@/lib/split";
 import type { Account, AccountsState, Category, Entry } from "@/lib/types";
 
 export type BudgetInfo = Record<number, { budget: number; spent: number }>;
@@ -21,6 +22,7 @@ type Props = {
   onCancel?: () => void;
   budgetInfo?: BudgetInfo; // add mode: this month's budget per category, for the over-budget warning
   balances?: Record<number, number>; // add mode: current balance per account, to suggest a top-up
+  people?: string[]; // add mode: names you've paid for before, for autocomplete
 };
 
 export function AccountSelect({
@@ -62,13 +64,15 @@ const num = (s: string) => {
   return Number.isFinite(n) && n > 0 ? n : 0;
 };
 
-export function EntryForm({ user, categories, accounts, today, action, entry, submitLabel = "Save", onDone, onCancel, budgetInfo, balances }: Props) {
+export function EntryForm({ user, categories, accounts, today, action, entry, submitLabel = "Save", onDone, onCancel, budgetInfo, balances, people = [] }: Props) {
   const [state, formAction, pending] = useActionState(action, null);
   const formRef = useRef<HTMLFormElement>(null);
   const isJpy = user === "jpy";
   const symbol = currencyFor(user).symbol;
 
-  const list = accounts.accounts;
+  // The hidden "Owed to me" account is only used by "Paid for others" and Settle up,
+  // except when editing a row that already sits in it (so saving doesn't move it).
+  const list = accounts.accounts.filter((a) => a.kind !== "receivable" || a.id === entry?.account_id);
   const mainDefault = entry ? entry.account_id : (list.find((a) => a.kind !== "points") ?? list[0])?.id ?? null;
   const pointsDefault = (list.find((a) => a.kind === "points") ?? list[0])?.id ?? null;
 
@@ -88,6 +92,7 @@ export function EntryForm({ user, categories, accounts, today, action, entry, su
   const [topup, setTopup] = useState("");
   const topupDefault = (list.find((a) => a.kind === "bank" && a.id !== mainDefault) ?? list.find((a) => a.kind !== "points" && a.id !== mainDefault))?.id ?? null;
   const [topupAcc, setTopupAcc] = useState(topupDefault == null ? "" : String(topupDefault));
+  const [shares, setShares] = useState<{ name: string; amount: string }[]>([]);
 
   // New entries start with the category and account you used last time (per user, on this device).
   const memoryKey = `ems:last:${user}`;
@@ -121,6 +126,7 @@ export function EntryForm({ user, categories, accounts, today, action, entry, su
         setCashback("");
         setPoints("");
         setTopup("");
+        setShares([]);
       }
       onDone?.(state);
     }
@@ -137,6 +143,12 @@ export function EntryForm({ user, categories, accounts, today, action, entry, su
   const pt = num(points);
   const tp = num(topup);
   const tooManyPoints = pt > gross && gross > 0;
+  const decimals = 0; // rupiah and yen shares are split in whole units
+  const named = shares.filter((s) => s.name.trim() || s.amount.trim());
+  const others = round2(named.reduce((t, s) => t + num(s.amount), 0));
+  const mine = round2(gross - others);
+  const sharesTooBig = others > 0 && others > round2(gross - pt) + 0.004;
+  const shareMissingName = named.some((s) => !s.name.trim() && num(s.amount) > 0);
   const topupSameAccount = tp > 0 && topupAcc === mainAcc;
   const topupNoTarget = tp > 0 && !mainAcc;
   // How much the paying account is short for its part of the bill (the rest is paid with points).
@@ -144,7 +156,7 @@ export function EntryForm({ user, categories, accounts, today, action, entry, su
   const shortfall = mainBalance !== null && gross > 0 ? Math.max(Math.round((gross - pt - mainBalance) * 100) / 100, 0) : 0;
   const budget = !entry && direction === "Expense" ? budgetInfo?.[categoryId] : undefined;
   const left = budget ? budget.budget - budget.spent : 0;
-  const after = budget ? left - gross : 0;
+  const after = budget ? left - mine : 0;
 
   return (
     <form ref={formRef} action={formAction}>
@@ -220,7 +232,7 @@ export function EntryForm({ user, categories, accounts, today, action, entry, su
       </div>
 
       {budget && (
-        <div className={`budget-hint ${after < 0 ? "over" : left - gross < budget.budget * 0.2 ? "warn" : ""}`} role="status">
+        <div className={`budget-hint ${after < 0 ? "over" : left - mine < budget.budget * 0.2 ? "warn" : ""}`} role="status">
           {after < 0 ? (
             <>
               <b>Over budget:</b> this puts {cat?.name} {formatCurrency(-after, user)} over its {formatCurrency(budget.budget, user)} monthly budget
@@ -229,7 +241,7 @@ export function EntryForm({ user, categories, accounts, today, action, entry, su
           ) : (
             <>
               <b>{cat?.name} budget:</b> {formatCurrency(Math.max(left, 0), user)} left of {formatCurrency(budget.budget, user)} this month
-              {gross > 0 ? ` → ${formatCurrency(after, user)} after this.` : "."}
+              {mine > 0 ? ` → ${formatCurrency(after, user)} after this.` : "."}
             </>
           )}
         </div>
@@ -315,15 +327,52 @@ export function EntryForm({ user, categories, accounts, today, action, entry, su
         </details>
       )}
 
-      {gross > 0 && (cb > 0 || pt > 0 || tp > 0) && (
+      {showExtras && (
+        <details className="extras" onToggle={(e) => { if (e.currentTarget.open && !shares.length) setShares([{ name: "", amount: "" }]); }}>
+          <summary><HandCoins size={15} /> Paid for others</summary>
+          <datalist id="ems-people">
+            {people.map((p) => <option key={p} value={p} />)}
+          </datalist>
+          {shares.map((s, i) => (
+            <div key={i} className="share-row">
+              <input name="share_name" list="ems-people" placeholder="Who (e.g. Daniel)" maxLength={60} value={s.name} onChange={(e) => setShares(shares.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} aria-label="Friend's name" />
+              <span className="amount-input">
+                <em>{symbol}</em>
+                <input name="share_amount" type="number" inputMode="decimal" min={0} step="any" placeholder="Their share" value={s.amount} onChange={(e) => setShares(shares.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))} aria-label="Their share" />
+              </span>
+              <button type="button" className="icon-button" title="Remove" aria-label="Remove" onClick={() => setShares(shares.filter((_, j) => j !== i))}><X size={14} /></button>
+            </div>
+          ))}
+          <div className="share-actions">
+            <button type="button" className="secondary-button" onClick={() => setShares([...shares, { name: "", amount: "" }])}><Plus size={14} /> Add person</button>
+            {shares.length > 0 && gross > 0 && (
+              <button type="button" className="link-button" onClick={() => setShares(shares.map((x) => ({ ...x, amount: String(evenShare(gross, shares.length, decimals)) })))}>
+                Split evenly with me ({shares.length + 1} people)
+              </button>
+            )}
+            {shares.length === 1 && gross > 0 && (
+              <button type="button" className="link-button" onClick={() => setShares([{ ...shares[0], amount: String(round2(gross - pt)) }])}>
+                All of it was for them
+              </button>
+            )}
+          </div>
+          <p className="form-hint">
+            Enter the full bill above and each person&apos;s share here. Only your part counts as spending; their shares go to <b>Owed to me</b> until they pay you back (Accounts → Settle up).
+          </p>
+          {sharesTooBig && <p className="form-hint bad">Their shares add up to more than {pt > 0 ? "the part you paid from the account" : "the bill"}.</p>}
+          {shareMissingName && <p className="form-hint bad">Give each share a name.</p>}
+        </details>
+      )}
+
+      {gross > 0 && (cb > 0 || pt > 0 || tp > 0 || others > 0) && (
         <div className={`split-summary ${tooManyPoints ? "bad" : ""}`}>
           {tooManyPoints ? (
             <>Points used can&apos;t be more than the bill.</>
           ) : (
             <>
               <div className="head">
-                <span>Spending recorded</span>
-                <b>{formatCurrency(gross, user)}</b>
+                <span>{others > 0 ? "Your spending" : "Spending recorded"}</span>
+                <b>{formatCurrency(Math.max(mine, 0), user)}</b>
               </div>
               {tp > 0 && (
                 <div className="move"><span>Top up {nameOf(topupAcc)} → {nameOf(mainAcc)}</span><b>{formatCurrency(tp, user)}</b></div>
@@ -333,6 +382,9 @@ export function EntryForm({ user, categories, accounts, today, action, entry, su
               )}
               {pt > 0 && <div><span>From {nameOf(ptAcc)}</span><b>−{formatCurrency(pt, user)}</b></div>}
               {cb > 0 && <div className="in"><span>Cashback into {nameOf(cbAcc)}</span><b>+{formatCurrency(cb, user)}</b></div>}
+              {named.filter((s) => num(s.amount) > 0).map((s, i) => (
+                <div key={i} className="move"><span>{s.name.trim() || "?"} owes you</span><b>{formatCurrency(num(s.amount), user)}</b></div>
+              ))}
             </>
           )}
         </div>
@@ -344,7 +396,7 @@ export function EntryForm({ user, categories, accounts, today, action, entry, su
 
       <div className="form-actions">
         {onCancel && <button type="button" className="ghost-button" onClick={onCancel}>Cancel</button>}
-        <button type="submit" className="primary-button" disabled={pending || tooManyPoints || topupSameAccount || topupNoTarget}>
+        <button type="submit" className="primary-button" disabled={pending || tooManyPoints || topupSameAccount || topupNoTarget || sharesTooBig || shareMissingName}>
           <Save size={15} /> {pending ? "Saving…" : submitLabel}
         </button>
       </div>

@@ -59,6 +59,7 @@ type RawEntry = {
   payment_method?: string | null;
   account_id?: number | null;
   link_id?: string | null;
+  counterparty?: string | null;
   categories: { name: string; is_income: boolean; color: string; kind?: CategoryKind } | null;
 };
 
@@ -105,6 +106,7 @@ export async function getEntries(userId: string, accounts: Account[] | Promise<A
       account_id: accountId,
       account_name: accountId !== null ? accountName.get(accountId) ?? "Archived account" : null,
       link_id: r.link_id ?? null,
+      counterparty: r.counterparty ?? null,
       running_balance: running,
       month: r.entry_date.slice(0, 7),
     };
@@ -120,12 +122,14 @@ export type EntryRow = {
   payment_method: string | null;
   account_id?: number | null; // only sent once the migration has run
   link_id?: string | null;
+  counterparty?: string | null; // only sent by "paid for others" / settle up (migration 005)
 };
 
 function stripUnset(row: EntryRow) {
   const out: Record<string, unknown> = { ...row };
   if (row.account_id === undefined) delete out.account_id;
   if (row.link_id === undefined) delete out.link_id;
+  if (row.counterparty === undefined) delete out.counterparty;
   return out;
 }
 
@@ -182,6 +186,40 @@ export async function accountBalance(userId: string, accountId: number): Promise
   const { data, error } = await supabase().from("entries").select("amount").eq("user_id", userId).eq("account_id", accountId);
   if (error) throw new Error(error.message);
   return (data ?? []).reduce((s: number, r: { amount: number | string }) => s + Number(r.amount), 0);
+}
+
+export const RECEIVABLE_NAME = "Owed to me";
+
+/** The hidden "Owed to me" account, created the first time you pay for someone. */
+export async function ensureReceivable(userId: string, acc: AccountsState): Promise<Account> {
+  const existing = acc.accounts.find((a) => a.kind === "receivable");
+  if (existing) return existing;
+  try {
+    return await insertAccount(userId, RECEIVABLE_NAME, "receivable", acc.accounts.length);
+  } catch (e) {
+    // Name taken by an ordinary account: use a different name rather than fail.
+    if (/already have an account/.test((e as Error).message)) return insertAccount(userId, `${RECEIVABLE_NAME} (IOU)`, "receivable", acc.accounts.length);
+    throw e;
+  }
+}
+
+/** Every "Owed to me" row (all receivable accounts), for working out one person's balance on the server. */
+export async function receivableRows(userId: string, accountIds: number[]): Promise<{ amount: number; counterparty: string | null }[]> {
+  if (!accountIds.length) return [];
+  const out: { amount: number; counterparty: string | null }[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase()
+      .from("entries")
+      .select("id, amount, counterparty")
+      .eq("user_id", userId)
+      .in("account_id", accountIds)
+      .order("id")
+      .range(from, from + PAGE - 1);
+    if (error) throw new Error(error.message);
+    out.push(...(data ?? []).map((r: { amount: number | string; counterparty: string | null }) => ({ amount: Number(r.amount), counterparty: r.counterparty })));
+    if (!data || data.length < PAGE) break;
+  }
+  return out;
 }
 
 /** Sum of entries with no account (logged before accounts existed). */

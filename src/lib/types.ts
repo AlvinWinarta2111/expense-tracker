@@ -10,7 +10,7 @@ export type Category = {
   kind?: CategoryKind; // missing before the accounts migration
 };
 
-export type AccountKind = "bank" | "ewallet" | "cash" | "points" | "credit";
+export type AccountKind = "bank" | "ewallet" | "cash" | "points" | "credit" | "receivable"; // receivable = the hidden "Owed to me" account
 
 export type Account = {
   id: number;
@@ -39,6 +39,7 @@ export type Entry = {
   account_id: number | null;
   account_name: string | null;
   link_id: string | null;
+  counterparty: string | null; // the friend this entry is with (paid for them / they paid you back)
   running_balance: number;
   month: string; // YYYY-MM
 };

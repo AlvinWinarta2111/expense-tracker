@@ -223,7 +223,7 @@ function RecurringModal({
   const [categoryId, setCategoryId] = useState(categories.find((c) => !c.is_income)?.id ?? categories[0]?.id ?? 0);
   const [direction, setDirection] = useState<"Expense" | "Income" | "Transfer">("Expense");
   const isTransfer = direction === "Transfer";
-  const list = accounts.accounts;
+  const list = accounts.accounts.filter((a) => a.kind !== "receivable"); // "Owed to me" is only for Paid for others / Settle up
   const [day, setDay] = useState(Number(today.slice(8, 10)));
   const cat = categories.find((c) => c.id === categoryId);
   const passed = Number(today.slice(8, 10)) > day;

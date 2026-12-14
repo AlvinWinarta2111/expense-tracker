@@ -47,6 +47,21 @@ After checking the app works, run `003_lock_down_public_key.sql`. That removes a
 - **Login lockout**: 5 wrong passwords from the same network, or 20 from anywhere, locks that user for 15 minutes.
 - **Install on phone**: Chrome menu → Install app, or Safari Share → Add to Home Screen. Long-press the icon for "Add entry".
 
+## Paid for others & settle up (update 5)
+
+Run `supabase/migrations/005_paid_for_others.sql` once. It only adds things: a `receivable` account kind and a nullable `entries.counterparty` column.
+
+| You do | Rows saved |
+|---|---|
+| Bill Rp 300.000 from Seabank, **Paid for others**: Daniel Rp 200.000 | Seabank −100.000 (your category) · Seabank −200.000 → Owed to me +200.000 (Transfer, counterparty Daniel), all linked |
+| Daniel sends Rp 195.000 (Accounts → Owed to me → **Settle up**) | Owed to me −195.000 → Seabank +195.000 (Transfer) |
+| …and you let the Rp 5.000 go | Owed to me −5.000 in a spending category (it becomes your spending) |
+| Allen owed Rp 72.110 but sent Rp 72.500 | Owed to me −72.500 → Seabank +72.500 · Owed to me +390 (Income), or keep the 390 as "you owe Allen" |
+
+- Only your share counts as spending and against budgets. Their shares sit in the hidden **Owed to me** account (created the first time you use it) until they pay.
+- Settle up records exactly what arrived, so the bank balance always matches. The difference is your choice: keep it owed, or close it (a shortfall becomes your spending, an overpayment becomes income).
+- People are matched case-insensitively ("kw" = "Kw"). Deleting the bill also deletes the IOU rows that came with it.
+
 ## Deploy to Vercel
 
 1. Push this folder to a new GitHub repo. `.env.local` is git-ignored.

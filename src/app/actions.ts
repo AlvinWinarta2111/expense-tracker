@@ -10,6 +10,8 @@ import { deleteRecurring, insertRecurring, runRecurring, saveBudgets, updateRecu
 import {
   accountBalance,
   deleteEntries,
+  ensureReceivable,
+  receivableRows,
   getAccounts,
   getCategories,
   getSystemCategories,
@@ -22,10 +24,12 @@ import {
   type EntryRow,
 } from "@/lib/data";
 import type { AccountKind, AccountsState } from "@/lib/types";
+import { cleanName, parseShares, personKey, planSettle, round2, splitBill, type Share } from "@/lib/split";
 
 export type SavedSummary = {
   item: string;
-  amount: number; // signed, full bill
+  amount: number; // signed: your part (full bill minus what others owe you)
+  gross: number; // full bill
   category: string;
   date: string;
   payment_method: string | null;
@@ -36,6 +40,7 @@ export type SavedSummary = {
   pointsAccount: string | null;
   topup: number; // moved into the paying account just before paying (a transfer, not spending)
   topupAccount: string | null;
+  others: Share[]; // paid for other people: they owe you this
 };
 
 export type ActionResult = { ok: boolean; error?: string; saved?: SavedSummary; message?: string };
@@ -152,8 +157,15 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
     if (topupAccount === accountId) return fail("The top-up has to come from a different account than the one you paid from.");
   }
 
+  // "Paid for others": their shares go to "Owed to me" instead of your spending.
+  const shares = b.direction === "Expense" ? parseShares(form.getAll("share_name").map(String), form.getAll("share_amount").map(String)) : [];
+  if (typeof shares === "string") return fail(shares);
+  if (shares.length && !acc.ready) return fail("Paying for others needs accounts. Run the accounts migration first.");
+  const split = splitBill(b.gross, points, shares);
+  if (typeof split === "string") return fail(split);
+
   // Everything saved by one action shares a link_id, so deleting any of it deletes all of it.
-  const link = cashback || points || topup ? randomUUID() : undefined;
+  const link = cashback || points || topup || shares.length ? randomUUID() : undefined;
   const common = { entry_date: b.entry_date, link_id: link };
   const rows: EntryRow[] = [];
 
@@ -167,10 +179,24 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
   if (b.direction === "Income") {
     rows.push({ ...common, item: b.item, category_id: b.category_id, amount: b.gross, note: b.note, payment_method: b.pm, account_id: accountId });
   } else {
-    // The bill is stored at full price, split by what actually paid for it.
-    const cashPart = b.gross - points;
-    if (cashPart > 0) {
-      rows.push({ ...common, item: b.item, category_id: b.category_id, amount: -cashPart, note: b.note, payment_method: b.pm, account_id: accountId });
+    // The bill is stored at full price, split by what actually paid for it,
+    // minus the part you paid for other people (that goes to "Owed to me" below).
+    if (split.mineFromCash > 0) {
+      rows.push({ ...common, item: b.item, category_id: b.category_id, amount: -split.mineFromCash, note: b.note, payment_method: b.pm, account_id: accountId });
+    }
+    if (shares.length) {
+      const { transfer } = await getSystemCategories();
+      if (!transfer) return fail("Transfer category is missing. Run the accounts migration first.");
+      let owedTo;
+      try {
+        owedTo = await ensureReceivable(user, acc);
+      } catch (e) {
+        return fail(`Couldn't set up "Owed to me": ${(e as Error).message}. Run supabase/migrations/005_paid_for_others.sql first.`);
+      }
+      for (const s of shares) {
+        const t = { ...common, item: `Paid for ${s.name} · ${b.item}`, category_id: transfer.id, note: b.note, payment_method: null, counterparty: s.name };
+        rows.push({ ...t, amount: -s.amount, account_id: accountId }, { ...t, amount: s.amount, account_id: owedTo.id });
+      }
     }
     if (points > 0) {
       rows.push({
@@ -200,7 +226,8 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
     ok: true,
     saved: {
       item: b.item,
-      amount: b.direction === "Income" ? b.gross : -b.gross,
+      amount: b.direction === "Income" ? b.gross : -split.mine,
+      gross: b.gross,
       category: String(form.get("category_name") ?? ""),
       date: b.entry_date,
       payment_method: b.pm,
@@ -211,6 +238,7 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
       pointsAccount: accountName(acc, pointsAccount as number | null),
       topup,
       topupAccount: topup ? accountName(acc, topupAccount as number) : null,
+      others: shares,
     },
   };
 }
@@ -398,6 +426,75 @@ export async function adjustBalanceAction(_prev: ActionResult | null, form: Form
   }
   refresh();
   return { ok: true, message: `${account.name} adjusted` };
+}
+
+// ---------- paid for others: settle up ----------
+
+/**
+ * A friend paid you back. What you actually received moves from "Owed to me" into the account it landed in,
+ * so that account's balance stays exact. Any difference either stays on the person, or is closed:
+ * a shortfall becomes your spending, an overpayment becomes income.
+ */
+export async function settleUpAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const user = await requireUser();
+  const acc = await getAccounts(user);
+  if (!acc.ready) return fail("Run the accounts migration in Supabase first.");
+  const receivables = acc.accounts.filter((a) => a.kind === "receivable");
+  if (!receivables.length) return fail("Nobody owes you anything yet.");
+
+  const person = cleanName(String(form.get("person") ?? ""));
+  const received = money(form, "amount", true); // negative = you paid them back
+  const date = String(form.get("entry_date") ?? "");
+  const resolve = String(form.get("resolve") ?? "keep") === "close" ? "close" : "keep";
+  const note = String(form.get("note") ?? "").trim().slice(0, 200);
+  if (!person) return fail("Pick who paid you back.");
+  if (Number.isNaN(received)) return fail("Amount received must be a number.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail("Pick a valid date.");
+
+  const into = pickAccount(form.get("account_id"), acc);
+  if (received !== 0 && (typeof into !== "number" || receivables.some((r) => r.id === into))) return fail("Pick the account the money went into.");
+
+  try {
+    // Recomputed here, not trusted from the form.
+    const key = personKey(person);
+    const owed = round2((await receivableRows(user, receivables.map((r) => r.id))).filter((r) => r.counterparty && personKey(r.counterparty) === key).reduce((s, r) => s + r.amount, 0));
+    const plan = planSettle(owed, received, resolve);
+    if (typeof plan === "string") return fail(plan);
+
+    const owedTo = receivables[0];
+    const categories = await getCategories();
+    const { transfer } = await getSystemCategories();
+    if (!transfer) return fail("Transfer category is missing. Run the accounts migration first.");
+    const link = randomUUID();
+    const common = { entry_date: date, link_id: link, counterparty: person, payment_method: null };
+    const rows: EntryRow[] = [];
+
+    if (plan.received !== 0) {
+      const route = plan.received > 0 ? `${person} → ${accountName(acc, into as number)}` : `${accountName(acc, into as number)} → ${person}`;
+      const t = { ...common, item: `Settle up · ${route}`, category_id: transfer.id, note };
+      rows.push({ ...t, amount: -plan.received, account_id: owedTo.id }, { ...t, amount: plan.received, account_id: into as number });
+    }
+    if (plan.letGo > 0) {
+      const cat = categories.find((c) => c.id === Number(form.get("category_id")) && !c.is_income && (c.kind ?? "normal") === "normal");
+      if (!cat) return fail("Pick a category for the part you're letting go.");
+      rows.push({ ...common, item: `Let go · ${person}`, category_id: cat.id, amount: -plan.letGo, note: note || `rest of what ${person} owed`, account_id: owedTo.id });
+    }
+    if (plan.extraIncome > 0) {
+      const cat = categories.find((c) => c.is_income && (c.kind ?? "normal") === "normal");
+      if (!cat) return fail("Add an income category first.");
+      rows.push({ ...common, item: `Extra from ${person}`, category_id: cat.id, amount: plan.extraIncome, note: note || `${person} paid more than owed`, account_id: owedTo.id });
+    }
+    await insertEntries(user, rows);
+
+    refresh();
+    const left = plan.remaining;
+    return {
+      ok: true,
+      message: Math.abs(left) < 0.005 ? `${person} is settled` : left > 0 ? `Saved · ${person} still owes the rest` : `Saved · you now owe ${person} the extra`,
+    };
+  } catch (e) {
+    return fail((e as Error).message);
+  }
 }
 
 // ---------- plan: budgets & recurring ----------

@@ -333,3 +333,17 @@ table.entries input[type="checkbox"] { accent-color: var(--green); width: 15px; 
   .toast { bottom: 90px; }
 }
 @media (max-width: 460px) { .login-card { padding: 30px 22px; } .topbar h1 { font-size: 30px; } }
+
+/* Paid for others */
+.share-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; margin-top: 8px; }
+.share-row input { width: 100%; border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 10px 11px; font-size: 13px; color: var(--ink); font-weight: 500; }
+.share-row .amount-input input { padding-left: 38px; }
+.share-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 10px; font-size: 12px; }
+.owed-list { list-style: none; margin: 0; padding: 0; }
+.owed-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 12px 20px; border-top: 1px solid var(--line); }
+.owed-row:first-child { border-top: 0; }
+.owed-row small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+.owed-row .amount.neg-owe { color: var(--maroon); }
+.settle-choice { display: grid; gap: 8px; margin-top: 12px; }
+.settle-choice label { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; line-height: 1.45; cursor: pointer; }
+.settle-choice input { margin-top: 2px; }
