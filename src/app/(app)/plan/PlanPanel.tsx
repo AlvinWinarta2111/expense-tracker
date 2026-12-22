@@ -6,6 +6,7 @@ import { ArrowLeftRight, CalendarClock, Pause, Play, Plus, Save, Target, Trash2 
 import { createRecurringAction, deleteRecurringAction, saveBudgetsAction, toggleRecurringAction } from "@/app/actions";
 import { AccountSelect } from "@/components/EntryForm";
 import { ErrorLine, Shell, useDone } from "@/components/Modal";
+import { attempt, safely, submitWith } from "@/components/submit";
 import { categoryColor, currencyFor, formatCurrency, formatDate } from "@/lib/format";
 import { budgetTone } from "@/lib/stats";
 import type { AccountsState, Category } from "@/lib/types";
@@ -103,7 +104,7 @@ export function PlanPanel({ user, monthName, today, budgets, recurring, plan, ca
                   className="icon-button"
                   title={r.active ? "Pause" : "Resume"}
                   disabled={busy}
-                  onClick={() => start(async () => flash((await toggleRecurringAction(r.id, !r.active)).message))}
+                  onClick={() => start(async () => { const res = await attempt(() => toggleRecurringAction(r.id, !r.active)); flash(res.message ?? res.error); })}
                 >
                   {r.active ? <Pause size={15} /> : <Play size={15} />}
                 </button>
@@ -112,7 +113,7 @@ export function PlanPanel({ user, monthName, today, budgets, recurring, plan, ca
                   title="Delete (entries already added stay)"
                   disabled={busy}
                   onClick={() => {
-                    if (window.confirm(`Stop and delete "${r.item}"? Entries it already added are kept.`)) start(async () => flash((await deleteRecurringAction(r.id)).message));
+                    if (window.confirm(`Stop and delete "${r.item}"? Entries it already added are kept.`)) start(async () => { const res = await attempt(() => deleteRecurringAction(r.id)); flash(res.message ?? res.error); });
                   }}
                 >
                   <Trash2 size={15} />
@@ -134,7 +135,7 @@ export function PlanPanel({ user, monthName, today, budgets, recurring, plan, ca
 }
 
 function BudgetsPanel({ user, monthName, rows, onSaved }: { user: string; monthName: string; rows: BudgetRow[]; onSaved: (m?: string) => void }) {
-  const [state, action, pending] = useActionState(saveBudgetsAction, null);
+  const [state, action, pending] = useActionState(safely(saveBudgetsAction), null);
   useDone(state, onSaved);
   const symbol = currencyFor(user).symbol;
   const [values, setValues] = useState<Record<number, string>>(() => Object.fromEntries(rows.map((r) => [r.id, r.budget ? String(r.budget) : ""])));
@@ -157,7 +158,7 @@ function BudgetsPanel({ user, monthName, rows, onSaved }: { user: string; monthN
           </span>
         )}
       </div>
-      <form action={action}>
+      <form onSubmit={submitWith(action)}>
         <div className="budget-list">
           {rows.map((r) => {
             const b = Number(values[r.id]) || 0;
@@ -216,7 +217,7 @@ function RecurringModal({
   onClose: () => void;
   onDone: (m?: string) => void;
 }) {
-  const [state, action, pending] = useActionState(createRecurringAction, null);
+  const [state, action, pending] = useActionState(safely(createRecurringAction), null);
   useDone(state, onDone);
   const symbol = currencyFor(user).symbol;
   const isJpy = user === "jpy";
@@ -230,7 +231,7 @@ function RecurringModal({
 
   return (
     <Shell kicker="New recurring entry" title="Repeats every month" onClose={onClose}>
-      <form action={action}>
+      <form onSubmit={submitWith(action)}>
         <div className="form-grid">
           <div className="field span-2">
             Type

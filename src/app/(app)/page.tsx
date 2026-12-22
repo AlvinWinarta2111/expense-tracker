@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, Coins, PiggyBank, Plus, TrendingDown, Wallet } from "lucide-react";
 import { requireUser } from "@/lib/auth";
-import { payoutLinks, toActivity } from "@/lib/activity";
+import { toActivity } from "@/lib/activity";
 import { formContext } from "@/lib/context";
 import { getAccounts, getCategories, getEntries, todayISO } from "@/lib/data";
 import { ACCOUNT_KIND_COLORS, categoryColor, formatCurrency, formatDate, monthLabel, shiftMonth } from "@/lib/format";
@@ -54,7 +54,9 @@ export default async function OverviewPage() {
     return delta === null ? {} : { delta, detail: `vs ${monthLabel(prevMonth).slice(0, 3)} by day ${day}` };
   };
   const come = stillToCome(data.recurring, today);
-  const left = leftToSpend(entries, budgets, today, come.bills);
+  // Only bills that come out of a budget: the rest was never part of what's left.
+  const billsDue = stillToCome(data.recurring.filter((r) => budgets.some((b) => b.category_id === r.category_id)), today).bills;
+  const left = leftToSpend(entries, budgets, today, billsDue);
   const lastDay = formatDate(`${month}-${String(daysInMonth(month)).padStart(2, "0")}`).replace(/ \d{4}$/, "");
 
   // Money by where it sits
@@ -86,7 +88,7 @@ export default async function OverviewPage() {
   for (const e of office.items) if (e.month === month) officeIn.set(e.category_id, (officeIn.get(e.category_id) ?? 0) - e.amount);
 
   // The last few days, whole days only
-  const activity = toActivity(entries, receivableIds, payoutLinks(entries));
+  const activity = toActivity(entries, receivableIds);
   const recent: typeof activity = [];
   for (const d of activity) if (recent.reduce((s, x) => s + x.rows.length, 0) < 4) recent.push(d);
 
@@ -110,7 +112,7 @@ export default async function OverviewPage() {
             </div>
             <p>
               {money(left.spent)} of {money(left.budget)} used, {left.daysLeft === 1 ? "last day" : `${left.daysLeft} days to go`}.
-              {left.perDay !== null && <> That leaves <b>{money(left.perDay)} a day</b> until {lastDay}{come.bills > 0 ? `, after ${money(come.bills)} of bills still to come` : ""}.</>}
+              {left.perDay !== null && <> That leaves <b>{money(left.perDay)} a day</b> until {lastDay}{billsDue > 0 ? `, after ${money(billsDue)} of bills still to come` : ""}.</>}
             </p>
             {left.awaiting > 0 && (
               <p>

@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useState, useTransition } from "react";
+import { useActionState, useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Briefcase, HandCoins, MessageCircle, Undo2, Users } from "lucide-react";
-import { deleteEntriesAction, recordPayoutAction, settleUpAction } from "@/app/actions";
+import { deleteEntriesAction, recordPayoutAction, settleUpAction, type ActionResult } from "@/app/actions";
 import { AccountSelect } from "@/components/EntryForm";
 import { ErrorLine, Shell, useDone } from "@/components/Modal";
+import { attempt, safely, submitWith } from "@/components/submit";
 import { ShareMessage } from "@/components/ShareMessage";
 import { currencyFor, formatCurrency, formatDate, monthLabel } from "@/lib/format";
 import { planPayout, type Payback } from "@/lib/reimburse";
@@ -33,6 +34,9 @@ export function OwedPanel({ user, today, office, officeTotal, people, history, a
   const [toast, setToast] = useState<string | null>(null);
   const friendsTotal = people.reduce((s, p) => s + p.balance, 0);
   const spendCategories = categories.filter((c) => !c.is_income);
+  // Looked up again on every render, so an open dialog shows the current amount when the page refreshes.
+  // Once settled they're no longer in the list: keep the dialog until it has said so.
+  const settling = modal?.type === "settle" ? people.find((p) => p.key === modal.person.key) ?? modal.person : undefined;
 
   function done(msg?: string) {
     setModal(null);
@@ -137,7 +141,7 @@ export function OwedPanel({ user, today, office, officeTotal, people, history, a
       )}
 
       {modal?.type === "payout" && <PayoutModal user={user} office={office} accounts={accounts} defaultAccountId={defaultAccountId} categories={categories} today={today} onClose={() => setModal(null)} onDone={done} />}
-      {modal?.type === "settle" && <SettleModal user={user} person={modal.person} accounts={accounts} defaultAccountId={defaultAccountId} categories={spendCategories} today={today} onClose={() => setModal(null)} onDone={done} />}
+      {settling && <SettleModal user={user} person={settling} accounts={accounts} defaultAccountId={defaultAccountId} categories={spendCategories} today={today} onClose={() => setModal(null)} onDone={done} />}
       {modal?.type === "remind" && (
         <Shell kicker="Reminder" title={modal.person.name} onClose={() => setModal(null)}>
           <ShareMessage
@@ -150,6 +154,14 @@ export function OwedPanel({ user, today, office, officeTotal, people, history, a
       {toast && <div className="toast" role="status">{toast}</div>}
     </>
   );
+}
+
+/** A refusal usually means the page was out of date: load the current numbers behind the message. */
+function useRefreshOnError(state: ActionResult | null) {
+  const router = useRouter();
+  useEffect(() => {
+    if (state?.error) router.refresh();
+  }, [state, router]);
 }
 
 function UndoModal({ payback, user, onClose, onDone }: { payback: Payback; user: string; onClose: () => void; onDone: (m?: string) => void }) {
@@ -170,7 +182,7 @@ function UndoModal({ payback, user, onClose, onDone }: { payback: Payback; user:
           disabled={busy}
           onClick={() =>
             start(async () => {
-              const res = await deleteEntriesAction([payback.id]);
+              const res = await attempt(() => deleteEntriesAction([payback.id]));
               if (res.ok) onDone("Undone");
               else setError(res.error ?? "Couldn't undo. Try again.");
             })
@@ -202,8 +214,9 @@ function PayoutModal({
   onClose: () => void;
   onDone: (m?: string) => void;
 }) {
-  const [state, action, pending] = useActionState(recordPayoutAction, null);
+  const [state, action, pending] = useActionState(safely(recordPayoutAction), null);
   useDone(state, onDone);
+  useRefreshOnError(state);
   const symbol = currencyFor(user).symbol;
   const [picked, setPicked] = useState<Set<number>>(new Set(office.map((e) => e.id)));
   const [amount, setAmount] = useState("");
@@ -224,7 +237,7 @@ function PayoutModal({
 
   return (
     <Shell kicker="Dinas" title="The office paid" onClose={onClose}>
-      <form action={action}>
+      <form onSubmit={submitWith(action)}>
         <div className="form-grid">
           <label className="field span-2">
             Total they paid (expenses and allowance together)
@@ -317,8 +330,9 @@ function SettleModal({
   onClose: () => void;
   onDone: (m?: string) => void;
 }) {
-  const [state, action, pending] = useActionState(settleUpAction, null);
+  const [state, action, pending] = useActionState(safely(settleUpAction), null);
   useDone(state, onDone);
+  useRefreshOnError(state);
   const symbol = currencyFor(user).symbol;
   const owed = person.balance;
   const youOwe = owed < 0; // they paid extra earlier; now you're paying them back
@@ -337,10 +351,11 @@ function SettleModal({
 
   return (
     <Shell kicker="Settle up" title={person.name} onClose={onClose}>
-      <form action={action}>
+      <form onSubmit={submitWith(action)}>
         <input type="hidden" name="person" value={person.name} />
         <input type="hidden" name="amount" value={Number.isFinite(received) ? String(received) : ""} />
         <input type="hidden" name="resolve" value={resolve} />
+        <input type="hidden" name="owed_shown" value={owed} />
         <div className="split-summary" style={{ marginTop: 0, marginBottom: 14 }}>
           <div className="head">
             <span>{owed >= 0 ? `${person.name} owes you` : `You owe ${person.name}`}</span>

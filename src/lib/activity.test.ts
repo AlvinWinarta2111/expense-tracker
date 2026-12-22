@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { filterEntries, payoutLinks, splitBills, toActivity } from "./activity.ts";
+import { filterEntries, splitBills, toActivity } from "./activity.ts";
 import { toCsv } from "./export.ts";
 import { entry } from "./testing.ts";
 
@@ -31,6 +31,23 @@ test("a split bill paid partly with points: friends' parts sit on the row paid f
   const s = splitBills(rows);
   assert.deepEqual([[...s.shares.keys()], [...s.otherRows]], [[1], [4]]);
   assert.deepEqual(toActivity(rows, [OWED])[0].rows.map((r) => [r.entry.id, r.shares.length, r.splittable]), [[4, 0, false], [1, 1, true]]);
+  // before anyone is on the bill, the points part can't start a split either
+  const plain = [entry({ id: 1, item: "Dinner", link_id: "b" }), entry({ id: 2, item: "Dinner", link_id: "b", account_id: 7 })];
+  assert.deepEqual(toActivity(plain, [OWED])[0].rows.map((r) => [r.entry.id, r.splittable]), [[2, false], [1, true]]);
+});
+
+test("deleting says exactly what goes along, even when that's in another list", () => {
+  const all = [
+    entry({ ...T, id: 1, item: "Transfer · Bank → Wallet", amount: -100_000, link_id: "x" }),
+    entry({ ...T, id: 2, item: "Transfer · Bank → Wallet", amount: 100_000, link_id: "x", account_id: 2 }),
+    entry({ id: 3, item: "Taxi", amount: -100_000, link_id: "x", account_id: 2 }),
+    entry({ id: 4, ...T, item: "Paid for Budi · Taxi", amount: -40_000, link_id: "x", counterparty: "Budi", account_id: 2 }),
+    entry({ id: 5, ...T, item: "Paid for Budi · Taxi", amount: 40_000, link_id: "x", counterparty: "Budi", account_id: OWED }),
+  ];
+  const rows = toActivity(all, [OWED])[0].rows;
+  assert.deepEqual(rows.map((r) => [r.title, r.goesToo.map((g) => [g.title, g.amount])]), [["Taxi", [["Bank → Wallet", 100_000]]], ["Bank → Wallet", [["Taxi", 100_000], ["Budi's part", 40_000]]]]);
+  const onlyTransfers = toActivity(filterEntries(all, { type: "transfer" }), [OWED], all)[0].rows;
+  assert.deepEqual(onlyTransfers[0].goesToo.map((g) => g.title), ["Taxi", "Budi's part"]);
 });
 
 test("transfers show once, from the account the money left, and don't count as spent", () => {
@@ -65,7 +82,7 @@ test("dinas: tags say whether the office paid, and the payout itself is locked",
   assert.match(days[0].rows[0].locked!, /office payout/);
   // also when only the payout's month is listed
   const all = [entry({ reimbursable: true, reimbursed_by: "p" }), entry({ id: 3, entry_date: "2026-04-02", amount: 10_000, link_id: "p" })];
-  assert.match(toActivity(filterEntries(all, { month: "2026-04" }), [], payoutLinks(all))[0].rows[0].locked!, /office payout/);
+  assert.match(toActivity(filterEntries(all, { month: "2026-04" }), [], all)[0].rows[0].locked!, /office payout/);
   assert.equal(days[0].spent, 0); // money coming back isn't spending
   assert.equal(days[1].rows[0].locked, null);
 });

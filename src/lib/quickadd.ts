@@ -47,12 +47,15 @@ export type QuickContext = {
   people: string[]; // friends you've split with before
   defaultAccountId: number | null;
   wholeNumbersAreAmounts: boolean; // yen: "ramen 980". Rupiah: "35" is unclear, so it isn't used
+  payWords?: boolean; // yen: "card" and "cash" say how it was paid
 };
 
 export type QuickDraft = {
   item: string; // "" when nothing is left to call it
   amount: number | null;
   direction: "Expense" | "Income";
+  moneyIn: boolean; // started with "+": money in, whatever the category (a refund when it's a spending category)
+  payment: "Card" | "Cash" | null;
   category_id: number;
   categorySure: boolean; // false = a guess worth checking
   account_id: number | null;
@@ -62,6 +65,8 @@ export type QuickDraft = {
   friends: string[];
 };
 
+// Whole month names only, so "1 martabak" and "1 sepatu" aren't dates.
+const MONTH_NAME = "jan(?:uari|uary)?|feb(?:ruari|ruary)?|mar(?:et|ch)?|apr(?:il)?|may|mei|june?|juni|july?|juli|aug(?:ust)?|agu(?:stus)?|ags|sept?(?:ember)?|o[ck]t(?:ober)?|nov(?:ember)?|de[cs](?:ember)?";
 const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, mei: 5, jun: 6, jul: 7, aug: 8, agu: 8, ags: 8, sep: 9, oct: 10, okt: 10, nov: 11, dec: 12, des: 12 };
 
 // Words that give away the category when the item is new. Matched to your categories by name.
@@ -96,14 +101,15 @@ function takeDate(text: string, today: string): { text: string; date: string } {
     const d = iso(y, month, day);
     return d && d > today ? iso(y - 1, month, day) : d;
   };
-  hit = /(?<![\d.,/])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?(?![\d/])/.exec(text);
+  // "1/2 ekor" is half a chicken, not 1 February.
+  hit = /(?<![\d.,/])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?(?![\d/])(?!\s*(?:ekor|kg|kilo|gr?|gram|ons|l|ltr|liter|porsi|lusin|jam|hari|loyang|kotak|box|pack|dozen|kodi)\b)/i.exec(text);
   if (hit) {
     const date = hit[3] ? iso(Number(hit[3]) + (hit[3].length === 2 ? 2000 : 0), Number(hit[2]), Number(hit[1])) : past(Number(hit[1]), Number(hit[2]));
     if (date) return { text: cut(text, hit), date };
   }
-  hit = new RegExp(`(?<![\\d.,])(\\d{1,2})\\s+(${Object.keys(MONTHS).join("|")})[a-z]*\\b`, "i").exec(text);
+  hit = new RegExp(`(?<![\\d.,])(\\d{1,2})\\s+(${MONTH_NAME})\\b`, "i").exec(text);
   if (hit) {
-    const date = past(Number(hit[1]), MONTHS[hit[2].toLowerCase()]);
+    const date = past(Number(hit[1]), MONTHS[hit[2].slice(0, 3).toLowerCase()]);
     if (date) return { text: cut(text, hit), date };
   }
   hit = /\b(?:tgl|tanggal)\s*(\d{1,2})\b/i.exec(text);
@@ -177,16 +183,18 @@ export function parseQuick(input: string, ctx: QuickContext): QuickDraft | null 
   if (!text) return null;
   const plus = /^\+\s*(?=\D)/.test(text);
   if (plus) text = text.replace(/^\+\s*/, "");
+  const paid = ctx.payWords ? /\b(card|cash)\b/i.exec(text) : null;
+  if (paid) text = cut(text, paid);
 
   const d = takeDate(text, ctx.today);
   const a = takeAmount(d.text, ctx.wholeNumbersAreAmounts);
   const acc = takeAccount(a.text, ctx.accounts);
-  const f = takeFriends(acc.text, ctx.people);
 
   const dinasRe = /\b(?:di\s+)?(?:reimburse(?:d|ment)?|reimb|dinas)\b(?:\s+(?:kantor|office))?/gi;
-  const reimbursable = dinasRe.test(f.text);
-  const withoutDinas = f.text.replace(dinasRe, " ");
-  const raw = (withoutDinas.trim() ? withoutDinas : f.text).replace(/\s+/g, " ").replace(/^[\s,.;:-]+|[\s,.;:-]+$/g, "");
+  const reimbursable = dinasRe.test(acc.text);
+  const withoutDinas = acc.text.replace(dinasRe, " ");
+  const f = takeFriends(withoutDinas.trim() ? withoutDinas : acc.text, ctx.people);
+  const raw = f.text.replace(/\s+/g, " ").replace(/^[\s,.;:-]+|[\s,.;:-]+$/g, "");
 
   const key = keyOf(raw);
   const exact = ctx.memory.find((m) => m.key === key);
@@ -196,7 +204,10 @@ export function parseQuick(input: string, ctx: QuickContext): QuickDraft | null 
   const normal = ctx.categories.filter((c) => (c.kind ?? "normal") === "normal");
   const incomeCat = normal.find((c) => c.is_income);
   const remembered = similar && normal.find((c) => c.id === similar.category_id);
-  const income = plus || /\b(?:gaji|salary|bonus|thr|masuk|terima|received|income)\b/i.test(raw) || Boolean(exact && remembered?.is_income);
+  // "gaji", "gaji maret", "bonus" are income. "bayar gaji mbak" or "tiket masuk" only mention the word: spending, but worth a check.
+  const incomeWord = /\b(?:gaji|salary|bonus|thr|masuk|terima|received|income)\b/i.test(raw);
+  const incomeOnly = new RegExp(`^(?:gaji|salary|bonus|thr|income|uang masuk)(?:\\s+(?:bulan|${MONTH_NAME}|\\d{4}))*$`, "i").test(raw);
+  const income = plus || incomeOnly || Boolean(exact && remembered?.is_income);
   const hint = HINTS.find((h) => h.words.test(key));
   const guessed = hint && normal.find((c) => !c.is_income && hint.category.test(c.name));
   const category = income ? incomeCat : (remembered && !remembered.is_income ? remembered : undefined) ?? guessed;
@@ -206,8 +217,10 @@ export function parseQuick(input: string, ctx: QuickContext): QuickDraft | null 
     item: exact ? exact.item : capital(raw),
     amount: a.amount,
     direction: income ? "Income" : "Expense",
+    moneyIn: plus,
+    payment: paid ? (paid[1].toLowerCase() === "card" ? "Card" : "Cash") : null,
     category_id: (category ?? fallback)?.id ?? 0,
-    categorySure: Boolean(category),
+    categorySure: Boolean(category) && (income || exact !== undefined || !incomeWord),
     account_id: acc.account?.id ?? similar?.account_id ?? ctx.defaultAccountId,
     date: d.date,
     reimbursable: reimbursable && !income,

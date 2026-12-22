@@ -37,6 +37,9 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pr
   const cats = spendingByCategory(entries, month).filter((c) => c.total > 0); // a category that got more back than it spent has no bar
   const trend = monthlyTrend(entries);
   const monthEntries = entries.filter((e) => e.month === month);
+  // Rows saved together with this month's, but counting in another one (an office payout covering two months).
+  const links = new Set(monthEntries.map((e) => e.link_id).filter(Boolean));
+  const elsewhere = entries.filter((e) => e.month !== month && links.has(e.link_id));
 
   return (
     <>
@@ -77,7 +80,7 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pr
       </div>
 
       <Link className="secondary-button phone-only" href={`/entries?month=${month}`}>See the entries of {monthLabel(month)} <ArrowRight size={14} /></Link>
-      <EntriesTable key={month} user={user} month={month} entries={monthEntries} categories={categories} accounts={accounts} today={todayISO()} people={formContext(entries, accounts.accounts).people} payouts={[...payoutLinks(entries)]} />
+      <EntriesTable key={month} user={user} month={month} entries={monthEntries} categories={categories} accounts={accounts} today={todayISO()} people={formContext(entries, accounts.accounts).people} payouts={[...payoutLinks(entries)]} elsewhere={elsewhere} />
     </>
   );
 }

@@ -5,13 +5,14 @@ import { useRouter } from "next/navigation";
 import { AlertCircle, Pencil, Search, Trash2, X } from "lucide-react";
 import { deleteEntriesAction, updateEntryAction } from "@/app/actions";
 import { EntryForm } from "@/components/EntryForm";
+import { attempt } from "@/components/submit";
 import { splitBills } from "@/lib/activity";
 import { categoryColor, formatCurrency, formatDate, monthLabel } from "@/lib/format";
 import type { AccountsState, Category, Entry } from "@/lib/types";
 
-type Props = { user: string; month: string; entries: Entry[]; categories: Category[]; accounts: AccountsState; today: string; people: string[]; payouts: string[] };
+type Props = { user: string; month: string; entries: Entry[]; categories: Category[]; accounts: AccountsState; today: string; people: string[]; payouts: string[]; elsewhere: Entry[] };
 
-export function EntriesTable({ user, month, entries, categories, accounts, today, people, payouts }: Props) {
+export function EntriesTable({ user, month, entries, categories, accounts, today, people, payouts, elsewhere }: Props) {
   const isJpy = user === "jpy";
   const showAcc = accounts.ready;
   const router = useRouter();
@@ -48,7 +49,7 @@ export function EntriesTable({ user, month, entries, categories, accounts, today
   const filteredTotal = filtered.reduce((s, e) => s + e.amount, 0);
   const selectedIds = new Set(visibleSelected.map((e) => e.id));
   const selectedLinks = new Set(visibleSelected.map((e) => e.link_id).filter(Boolean));
-  const linkedExtra = entries.filter((e) => !selectedIds.has(e.id) && e.link_id && selectedLinks.has(e.link_id));
+  const linkedExtra = [...entries, ...elsewhere].filter((e) => !selectedIds.has(e.id) && e.link_id && selectedLinks.has(e.link_id));
   const split = useMemo(() => splitBills(entries), [entries]);
   const only = visibleSelected.length === 1 ? visibleSelected[0] : null;
   const editable = Boolean(only && only.kind === "normal" && !only.counterparty && !(only.link_id && payouts.includes(only.link_id)));
@@ -75,7 +76,7 @@ export function EntriesTable({ user, month, entries, categories, accounts, today
     const ids = visibleSelected.map((e) => e.id);
     setDeleteError(null);
     startDelete(async () => {
-      const res = await deleteEntriesAction(ids);
+      const res = await attempt(() => deleteEntriesAction(ids));
       if (!res.ok) {
         setDeleteError(res.error ?? "Delete failed.");
         return;

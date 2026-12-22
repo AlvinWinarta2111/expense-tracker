@@ -38,16 +38,18 @@ export default async function AddPage({ searchParams }: { searchParams: Promise<
         amount: Math.abs(again.amount) + shares.reduce((s, x) => s + x.amount, 0),
         direction: again.amount > 0 ? "Income" : "Expense",
         category_id: again.category_id,
-        account_id: again.account_id,
+        account_id: accounts.accounts.some((a) => a.id === again.account_id) ? again.account_id : undefined, // not an archived one
         note: again.note ?? "",
         reimbursable: again.reimbursable,
         split: shares.length > 0,
         friends: shares.map((s) => s.name),
+        payment: again.payment_method === "Card" ? "Card" : "Cash",
       };
     } else if (params.q) {
-      const d = parseQuick(params.q, { today, accounts: accounts.accounts, categories, memory: context.memory, people: context.people, defaultAccountId: context.defaultAccountId, wholeNumbersAreAmounts: user === "jpy" });
+      const d = parseQuick(params.q, { today, accounts: accounts.accounts, categories, memory: context.memory, people: context.people, defaultAccountId: context.defaultAccountId, wholeNumbersAreAmounts: user === "jpy", payWords: user === "jpy" });
       const cat = categories.find((c) => c.id === Number(params.category ?? d?.category_id));
-      if (d) draft = { ...d, category_id: cat?.id ?? d.category_id, account_id: params.account ? Number(params.account) : d.account_id, direction: (cat?.is_income ?? d.direction === "Income") ? "Income" : "Expense" };
+      const account = accounts.accounts.find((a) => a.id === Number(params.account) && a.kind !== "receivable");
+      if (d) draft = { ...d, category_id: cat?.id ?? d.category_id, account_id: account?.id ?? d.account_id, direction: d.moneyIn || cat?.is_income ? "Income" : "Expense" };
     }
 
     return (

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Download, Plus } from "lucide-react";
 import { requireUser } from "@/lib/auth";
-import { filterEntries, payoutLinks, toActivity, type EntryFilter } from "@/lib/activity";
+import { filterEntries, toActivity, type EntryFilter } from "@/lib/activity";
 import { formContext } from "@/lib/context";
 import { getAccounts, getCategories, getEntries, todayISO } from "@/lib/data";
 import { formatCurrency } from "@/lib/format";
@@ -59,7 +59,7 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
   };
   const matches = filterEntries(entries, filter);
   const receivableIds = accounts.accounts.filter((a) => a.kind === "receivable").map((a) => a.id);
-  const days = toActivity(matches, receivableIds, payoutLinks(entries));
+  const days = toActivity(matches, receivableIds, entries);
   const count = days.reduce((s, d) => s + d.rows.length, 0);
   const spent = days.reduce((s, d) => s + d.spent, 0);
   const cameIn = matches.filter((e) => e.kind === "normal" && e.amount > 0).reduce((s, e) => s + e.amount, 0);

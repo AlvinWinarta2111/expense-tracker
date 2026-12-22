@@ -6,6 +6,7 @@ import { ArrowLeftRight, Banknote, Coins, CreditCard, HandCoins, Landmark, Penci
 import { adjustBalanceAction, createAccountAction, transferAction, updateAccountAction } from "@/app/actions";
 import { AccountSelect } from "@/components/EntryForm";
 import { ErrorLine, Shell, useDone } from "@/components/Modal";
+import { safely, submitWith } from "@/components/submit";
 import { ACCOUNT_KINDS, ACCOUNT_KIND_COLORS, accountKindLabel, currencyFor, formatCurrency, formatDate } from "@/lib/format";
 import type { AccountBalance } from "@/lib/stats";
 import type { Account, AccountKind, Category } from "@/lib/types";
@@ -169,13 +170,13 @@ export function AccountsPanel({ user, rows, unassigned, today, monthName, transf
 // ---------- modals ----------
 
 function NewAccountModal({ user, today, onClose, onDone }: { user: string; today: string; onClose: () => void; onDone: (m?: string) => void }) {
-  const [state, action, pending] = useActionState(createAccountAction, null);
+  const [state, action, pending] = useActionState(safely(createAccountAction), null);
   const [kind, setKind] = useState<AccountKind>("bank");
   useDone(state, onDone);
   const symbol = currencyFor(user).symbol;
   return (
     <Shell kicker="New account" title="Add an account" onClose={onClose}>
-      <form action={action}>
+      <form onSubmit={submitWith(action)}>
         <div className="form-grid">
           <label className="field span-2">
             Name
@@ -232,14 +233,14 @@ function TransferModal({
   onClose: () => void;
   onDone: (m?: string) => void;
 }) {
-  const [state, action, pending] = useActionState(transferAction, null);
+  const [state, action, pending] = useActionState(safely(transferAction), null);
   useDone(state, onDone);
   const [fromV, setFromV] = useState(from ?? String(accounts[0]?.id ?? ""));
   const [toV, setToV] = useState(to ?? String(accounts[1]?.id ?? ""));
   const symbol = currencyFor(user).symbol;
   return (
     <Shell kicker="Transfer" title="Move money between accounts" onClose={onClose}>
-      <form action={action}>
+      <form onSubmit={submitWith(action)}>
         <div className="form-grid">
           <label className="field">
             From
@@ -292,12 +293,12 @@ function TransferModal({
 }
 
 function EditAccountModal({ user, account, balance, onClose, onDone }: { user: string; account: Account; balance: number; onClose: () => void; onDone: (m?: string) => void }) {
-  const [state, action, pending] = useActionState(updateAccountAction, null);
+  const [state, action, pending] = useActionState(safely(updateAccountAction), null);
   useDone(state, onDone);
   const canArchive = Math.abs(balance) < 0.005;
   return (
     <Shell kicker="Edit account" title={account.name} onClose={onClose}>
-      <form action={action}>
+      <form onSubmit={submitWith(action)}>
         <input type="hidden" name="id" value={account.id} />
         <div className="form-grid">
           <label className="field">
@@ -329,7 +330,7 @@ function EditAccountModal({ user, account, balance, onClose, onDone }: { user: s
 }
 
 function AdjustModal({ user, account, balance, today, onClose, onDone }: { user: string; account: Account; balance: number; today: string; onClose: () => void; onDone: (m?: string) => void }) {
-  const [state, action, pending] = useActionState(adjustBalanceAction, null);
+  const [state, action, pending] = useActionState(safely(adjustBalanceAction), null);
   useDone(state, onDone);
   const [actual, setActual] = useState("");
   const symbol = currencyFor(user).symbol;
@@ -337,7 +338,7 @@ function AdjustModal({ user, account, balance, today, onClose, onDone }: { user:
   const diff = actual.trim() !== "" && Number.isFinite(n) ? Math.round((n - balance) * 100) / 100 : null;
   return (
     <Shell kicker="Adjust balance" title={account.name} onClose={onClose}>
-      <form action={action}>
+      <form onSubmit={submitWith(action)}>
         <input type="hidden" name="id" value={account.id} />
         <div className="form-grid">
           <label className="field span-2">

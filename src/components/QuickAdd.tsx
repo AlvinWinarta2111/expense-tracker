@@ -6,6 +6,7 @@ import { AlertCircle, SlidersHorizontal, Zap } from "lucide-react";
 import { addEntryAction, deleteEntriesAction, type SavedSummary } from "@/app/actions";
 import type { Draft } from "@/components/EntryForm";
 import { SavedCard } from "@/components/SavedCard";
+import { attempt } from "@/components/submit";
 import type { FormContext } from "@/lib/context";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { parseQuick } from "@/lib/quickadd";
@@ -36,15 +37,16 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
 
   const list = accounts.accounts.filter((a) => a.kind !== "receivable");
   const parsed = useMemo(
-    // Yen entries say card or cash; that's how it was paid, not part of the name.
-    () => parseQuick(user === "jpy" ? text.replace(/\b(?:card|cash)\b/gi, " ") : text, { today, accounts: list, categories, memory: context.memory, people: context.people, defaultAccountId: context.defaultAccountId, wholeNumbersAreAmounts: user === "jpy" }),
+    () => parseQuick(text, { today, accounts: list, categories, memory: context.memory, people: context.people, defaultAccountId: context.defaultAccountId, wholeNumbersAreAmounts: user === "jpy", payWords: user === "jpy" }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [text, today, accounts, categories, context, user],
   );
-  const d = parsed && { ...parsed, ...fix };
+  const hasAccounts = accounts.ready && list.length > 0; // splitting and paybacks move money through an account
+  const d = parsed && { ...parsed, ...fix, ...(hasAccounts ? {} : { friends: [], reimbursable: false }) };
   const cat = d && categories.find((c) => c.id === d.category_id);
-  const split = d && d.friends.length && d.amount ? resolveSplit({ mode: "even", included: true, mine: "", friends: d.friends.map((name) => ({ name, value: "" })) }, d.amount, d.amount) : null;
-  const missing = !d ? null : !d.item ? "Add what it was, e.g. lunch 35k." : !d.amount ? "Add the amount, e.g. 35k." : d.split && !d.friends.length ? "Who are you splitting with? Add names, or use More options." : split?.problem ?? null;
+  const moneyIn = Boolean(d?.moneyIn || cat?.is_income); // "+ refund 40k" in Shopping is money back into Shopping
+  const split = d && d.friends.length && d.amount && !moneyIn ? resolveSplit({ mode: "even", included: true, mine: "", friends: d.friends.map((name) => ({ name, value: "" })) }, d.amount, d.amount) : null;
+  const missing = !d ? null : !d.item ? "Add what it was, e.g. lunch 35k." : !d.amount ? "Add the amount, e.g. 35k." : d.split && !hasAccounts ? "To split a bill, add an account first (Accounts)." : d.split && !d.friends.length ? "Who are you splitting with? Add names, or use More options." : split?.problem ?? null;
 
   function reset() {
     setText("");
@@ -56,14 +58,14 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
     if (!d || missing || busy) return;
     const form = new FormData();
     form.set("item", d.item);
-    form.set("entry_date", d.date);
+    form.set("entry_date", d.date === today ? "today" : d.date); // the server knows today, also when this page was left open overnight
     form.set("category_id", String(d.category_id));
     form.set("category_name", cat?.name ?? "");
-    form.set("direction", cat?.is_income ? "Income" : "Expense");
+    form.set("direction", moneyIn ? "Income" : "Expense");
     form.set("amount", String(d.amount));
     form.set("account_id", d.account_id == null ? "" : String(d.account_id));
-    if (user === "jpy") form.set("payment_method", /\bcard\b/i.test(text) ? "Card" : "Cash");
-    if (d.reimbursable) form.set("reimbursable", "on");
+    if (user === "jpy") form.set("payment_method", d.payment ?? "Cash");
+    if (d.reimbursable && !moneyIn) form.set("reimbursable", "on");
     for (const s of split?.shares ?? []) {
       form.append("share_name", s.name);
       form.append("share_amount", String(s.amount));
@@ -71,7 +73,7 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
     const before = text;
     setError(null);
     start(async () => {
-      const res = await addEntryAction(null, form);
+      const res = await attempt(() => addEntryAction(null, form));
       if (!res.ok || !res.saved) {
         setError(res.error ?? "Couldn't save. Try again.");
         return;
@@ -90,7 +92,7 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
   function more() {
     if (!d) return;
     if (onMore) {
-      onMore({ ...d, direction: cat?.is_income ? "Income" : "Expense" });
+      onMore({ ...d, direction: moneyIn ? "Income" : "Expense" });
       reset();
       return;
     }
@@ -119,7 +121,7 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
         <div className="quick-preview">
           <div className="quick-main">
             <b>{d.item || "…"}</b>
-            <span className={`amount ${cat?.is_income ? "pos" : ""}`}>{d.amount ? `${cat?.is_income ? "+" : ""}${formatCurrency(d.amount, user)}` : "…"}</span>
+            <span className={`amount ${moneyIn ? "pos" : ""}`}>{d.amount ? `${moneyIn ? "+" : ""}${formatCurrency(d.amount, user)}` : "…"}</span>
           </div>
           <div className="quick-fields">
             <select className={d.categorySure || fix.category_id ? "" : "check"} value={d.category_id} aria-label="Category" onChange={(e) => setFix((f) => ({ ...f, category_id: Number(e.target.value) }))}>
@@ -132,9 +134,10 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
               </select>
             )}
             <span className="chip">{d.date === today ? "Today" : formatDate(d.date)}</span>
-            {d.reimbursable && !cat?.is_income && <span className="chip">Dinas</span>}
+            {d.reimbursable && !moneyIn && <span className="chip">Dinas</span>}
           </div>
-          {!d.categorySure && !fix.category_id && <p className="form-hint">New to me, so check the category.</p>}
+          {!d.categorySure && !fix.category_id && <p className="form-hint">Not sure about the category, so check it.</p>}
+          {moneyIn && cat && !cat.is_income && <p className="form-hint">Money back into {cat.name}: it lowers what you spent there.</p>}
           {split && !split.problem && (
             <p className="form-hint">Split evenly: you {formatCurrency(split.mine, user)}, {split.shares.map((s) => `${s.name} ${formatCurrency(s.amount, user)}`).join(", ")}.</p>
           )}
@@ -157,10 +160,10 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
             disabled={busy}
             onClick={() =>
               start(async () => {
-                const res = await deleteEntriesAction(undo.saved.ids);
-                if (!res.ok) setError(res.error ?? "Couldn't undo.");
-                setText(undo.text);
+                const res = await attempt(() => deleteEntriesAction(undo.saved.ids));
                 setUndo(null);
+                setText(undo.text);
+                if (!res.ok) setError(res.error ?? "Couldn't undo.");
                 router.refresh();
               })
             }

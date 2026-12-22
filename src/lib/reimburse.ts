@@ -70,22 +70,20 @@ export function paybackHistory(entries: Entry[], receivableIds: number[]): Payba
 export function planPayout(items: PayoutItem[], received: number): PayoutPlan | string {
   if (!Number.isFinite(received) || received <= 0) return "Enter the total the office paid.";
   const map = new Map<string, PayoutGroup>();
+  let left = received; // paid less than ticked: the oldest expenses are covered first
   for (const it of [...items].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id)) {
     const month = it.date.slice(0, 7);
     const key = `${month}|${it.category_id}`;
     const g = map.get(key) ?? { category_id: it.category_id, month, lastDate: it.date, items: [], due: 0, amount: 0 };
     g.items.push(it);
     g.due = round2(g.due - it.amount);
+    const covered = round2(Math.min(-it.amount, left));
+    g.amount = round2(g.amount + covered);
+    left = round2(left - covered);
     if (it.date > g.lastDate) g.lastDate = it.date;
     map.set(key, g);
   }
-  // Paid less than ticked: the oldest expenses are covered first.
-  let left = received;
   const groups = [...map.values()];
-  for (const g of groups) {
-    g.amount = round2(Math.min(g.due, left));
-    left = round2(left - g.amount);
-  }
   const due = round2(groups.reduce((s, g) => s + g.due, 0));
   return { groups, due, extra: left, short: round2(Math.max(due - received, 0)) };
 }

@@ -221,16 +221,17 @@ export async function deleteEntries(userId: string, ids: number[]): Promise<numb
   const links = [...new Set((picked ?? []).map((r: { link_id?: string | null }) => r.link_id).filter(Boolean))] as string[];
 
   // An expense the office already paid back can't go on its own: the payout would be left without it.
-  const paidBack = (picked ?? []).find((r: { reimbursed_by?: string | null }) => r.reimbursed_by && !links.includes(r.reimbursed_by));
+  // Everything saved together with a picked row is deleted too, so those rows count as well (e.g. the top-up of a paid-back taxi).
+  const { data: along, error: e0 } = links.length ? await supabase().from("entries").select("*").eq("user_id", userId).in("link_id", links) : { data: [], error: null };
+  if (e0) throw new Error(e0.message);
+  const paidBack = [...(picked ?? []), ...(along ?? [])].find((r: { reimbursed_by?: string | null }) => r.reimbursed_by && !links.includes(r.reimbursed_by));
   if (paidBack) throw new Error(`"${paidBack.item}" was already paid back by the office. Undo that payout first (Owed to me → Paid back), then delete it.`);
 
   if (links.length) {
     const { data: marked, error: e2 } = await supabase().from("entries").select("id").eq("user_id", userId).in("reimbursed_by", links);
     if (e2 && !isMissingSchema(e2)) throw new Error(e2.message);
     if (marked?.length) {
-      const { data: linked, error: e3 } = await supabase().from("entries").select("id").eq("user_id", userId).in("link_id", links);
-      if (e3) throw new Error(e3.message);
-      const remove = [...new Set([...ids, ...(linked ?? []).map((r: { id: number }) => r.id)])];
+      const remove = [...new Set([...(picked ?? []), ...(along ?? [])].map((r: { id: number }) => r.id))];
       await applyChanges(userId, { remove, update: marked.filter((r: { id: number }) => !remove.includes(r.id)).map((r: { id: number }) => ({ id: r.id, reimbursed_by: null })) });
       return remove.length;
     }

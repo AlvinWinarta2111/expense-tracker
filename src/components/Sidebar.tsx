@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { BarChart3, CalendarClock, HandCoins, LayoutDashboard, LogOut, Menu, Plus, PlusCircle, ReceiptText, Wallet } from "lucide-react";
 import { logoutAction } from "@/app/actions";
 import { BrandLogo } from "./BrandLogo";
@@ -25,6 +25,18 @@ export function Sidebar({ user, currency }: { user: string; currency: string }) 
   const path = usePathname();
   const [more, setMore] = useState(false);
   useEffect(() => setMore(false), [path]);
+
+  // Coming back to the app after a while: load the current day and numbers (you may have logged something elsewhere).
+  const router = useRouter();
+  useEffect(() => {
+    let left = Date.now();
+    const change = () => {
+      if (document.visibilityState === "hidden") left = Date.now();
+      else if (Date.now() - left > 60_000) router.refresh();
+    };
+    document.addEventListener("visibilitychange", change);
+    return () => document.removeEventListener("visibilitychange", change);
+  }, [router]);
 
   const tab = (href: string, label: string) => {
     const { icon: Icon } = NAV.find((n) => n.href === href)!;

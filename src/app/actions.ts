@@ -113,7 +113,9 @@ type Base = { item: string; entry_date: string; category_id: number; direction: 
 
 function parseBase(form: FormData, user: string): Base | string {
   const item = String(form.get("item") ?? "").trim();
-  const entry_date = String(form.get("entry_date") ?? "");
+  // Quick add sends "today" when no date was typed: the page itself may still be yesterday's.
+  const typed = String(form.get("entry_date") ?? "");
+  const entry_date = typed === "today" ? todayISO() : typed;
   const category_id = Number(form.get("category_id"));
   const direction = String(form.get("direction") ?? "Expense") === "Income" ? "Income" : "Expense";
   const gross = money(form, "amount");
@@ -274,8 +276,6 @@ export async function updateEntryAction(_prev: ActionResult | null, form: FormDa
   const b = parseBase(form, user);
   if (typeof b === "string") return fail(b);
   const acc = await getAccounts(user);
-  const accountId = pickAccount(form.get("account_id"), acc);
-  if (accountId === "invalid") return fail("Pick a valid account.");
   const shares = b.direction === "Expense" ? parseShares(form.getAll("share_name").map(String), form.getAll("share_amount").map(String)) : [];
   if (typeof shares === "string") return fail(shares);
   if (shares.length && !acc.ready) return fail("Splitting a bill needs accounts. Run the accounts migration first.");
@@ -287,6 +287,10 @@ export async function updateEntryAction(_prev: ActionResult | null, form: FormDa
     if (!row) return fail("This entry no longer exists. Reload the page.");
     if (row.counterparty) return fail(`This came from settling up with ${row.counterparty}. Delete it and settle up again.`);
     if (row.link_id && (await isPayout(user, row.link_id))) return fail("This is part of an office payout. Undo the payout to change it (Owed to me → Paid back).");
+    // An entry on an archived account may stay there; anything else has to be one of your active accounts.
+    const chosen = pickAccount(form.get("account_id"), acc);
+    const accountId = chosen === "invalid" && row.account_id !== null && Number(form.get("account_id")) === row.account_id ? row.account_id : chosen;
+    if (accountId === "invalid") return fail("Pick a valid account.");
     const amount = b.direction === "Income" ? b.gross : -split.mine || 0;
     if (row.reimbursed_by && (amount !== row.amount || b.entry_date !== row.entry_date || b.category_id !== row.category_id)) {
       return fail("The office already paid this back. Undo that payout first (Owed to me → Paid back), then change it.");
@@ -309,12 +313,13 @@ export async function updateEntryAction(_prev: ActionResult | null, form: FormDa
     const spending = new Set((await getCategories(true)).filter((c) => !c.is_income && (c.kind ?? "normal") === "normal").map((c) => c.id));
     const main = Math.min(id, ...linked.filter((r) => !r.counterparty && spending.has(r.category_id)).map((r) => r.id)) === id;
     const stored = linked.filter((r) => r.counterparty);
-    if (!main && stored.length && shares.length) return fail("Change the split on the main part of this bill, not on the part paid with points.");
+    if (!main && shares.length) return fail("Change the split on the main part of this bill, not on the part paid with points.");
     const oldShares = main ? stored : [];
     // The form says how many friends it was showing. If that's not what's stored, saving would drop someone's share.
     if (oldShares.length !== 2 * Number(form.get("shares_shown") ?? 0)) return fail("This bill's split was changed in the meantime. Reload the page and try again.");
     const others = linked.filter((r) => !oldShares.includes(r));
     const follow = b.entry_date !== row.entry_date ? others.map((r) => ({ id: r.id, entry_date: b.entry_date })) : [];
+    if (follow.length && others.some((r) => r.reimbursed_by)) return fail("The office already paid part of this back. Undo that payout first (Owed to me → Paid back), then change the date.");
     if (!shares.length && !oldShares.length && !follow.length) {
       await updateEntry(user, id, changes);
     } else {
@@ -519,6 +524,8 @@ export async function settleUpAction(_prev: ActionResult | null, form: FormData)
     // Recomputed here, not trusted from the form.
     const key = personKey(person);
     const owed = round2((await receivableRows(user, receivables.map((r) => r.id))).filter((r) => r.counterparty && personKey(r.counterparty) === key).reduce((s, r) => s + r.amount, 0));
+    // The page may be out of date (another tab, a bill added since). Never settle an amount you weren't shown.
+    if (Math.abs(round2(Number(form.get("owed_shown") ?? NaN)) - owed) >= 0.005 || !form.has("owed_shown")) return fail(`What ${person} owes has changed in the meantime. Check the new amount above and save again.`);
     const plan = planSettle(owed, received, resolve);
     if (typeof plan === "string") return fail(plan);
 

@@ -75,6 +75,15 @@ test("dates: yesterday, 5/3, 28 feb, tgl 7, never in the future", () => {
   assert.equal(q("lunch 35k 31/2").date, "2026-03-10"); // no such day: today
 });
 
+test("a number before a word isn't a date, and neither is half a chicken", () => {
+  assert.deepEqual([q("1 martabak manis 45k").item, q("1 martabak manis 45k").date], ["1 martabak manis", "2026-03-10"]);
+  assert.deepEqual([q("beli 1 sepatu 300k").item, q("beli 1 sepatu 300k").date], ["Beli 1 sepatu", "2026-03-10"]);
+  assert.deepEqual([q("ayam 1/2 ekor 45k").item, q("ayam 1/2 ekor 45k").date], ["Ayam 1/2 ekor", "2026-03-10"]);
+  assert.equal(q("lunch 35k 1/2").date, "2026-02-01");
+  assert.equal(q("lunch 35k 3 maret").date, "2026-03-03");
+  assert.equal(q("lunch 35k 12 desember").date, "2025-12-12");
+});
+
 test("dinas words tick the box and leave the item clean", () => {
   for (const t of ["taxi 180k di reimburse kantor", "taxi 180k dinas", "dinas taxi 180k", "taxi 180k reimburse office"]) {
     const d = q(t);
@@ -89,12 +98,29 @@ test("split with friends, known names keep their spelling", () => {
   const d = q("dinner split 231k");
   assert.deepEqual([d.item, d.split, d.friends], ["Dinner", true, []]);
   assert.deepEqual(q("dinner 231k split kak sari andi main bank").friends, ["Kak Sari", "Andi"]);
+  const both = q("taxi 90k split budi dinas");
+  assert.deepEqual([both.friends, both.reimbursable, both.item], [["Budi"], true, "Taxi"]);
 });
 
 test("money coming in", () => {
   const d = q("+ bonus 500k");
   assert.deepEqual([d.item, d.direction, d.category_id], ["Bonus", "Income", 1]);
   assert.equal(q("gaji 5jt").direction, "Income");
+  assert.equal(q("gaji maret 5jt").direction, "Income");
+  assert.deepEqual([q("+ refund 40k").moneyIn, q("refund 40k").moneyIn], [true, false]);
+});
+
+test("spending that mentions an income word stays spending, and asks to check the category", () => {
+  for (const t of ["tiket masuk 250k", "bayar gaji mbak 500k", "thr adik 200k"]) {
+    const d = q(t);
+    assert.deepEqual([d.direction, d.categorySure], ["Expense", false], t);
+  }
+});
+
+test("yen: card or cash is how it was paid, not part of the name", () => {
+  const yen = { wholeNumbersAreAmounts: true, payWords: true };
+  assert.deepEqual([q("ramen 980 card", yen).item, q("ramen 980 card", yen).payment], ["Ramen", "Card"]);
+  assert.deepEqual([q("ramen 980", yen).payment, q("flash card 20k").item], [null, "Flash card"]);
 });
 
 test("unknown items guess a category by keyword, otherwise say they're not sure", () => {

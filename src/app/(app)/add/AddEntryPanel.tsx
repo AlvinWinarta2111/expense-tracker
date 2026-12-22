@@ -27,7 +27,7 @@ export function AddEntryPanel({ user, categories, accounts, today, budgetInfo, b
   return (
     <>
       <div className="add-column">
-        {!first && (
+        {!draft.d && (
           <QuickAdd
             user={user}
             categories={categories}
@@ -55,7 +55,13 @@ export function AddEntryPanel({ user, categories, accounts, today, budgetInfo, b
               memory={context.memory}
               defaultAccountId={context.defaultAccountId}
               draft={draft.d}
-              onDone={(r) => setSaved(r.saved ?? null)}
+              onDone={(r) => {
+                setSaved(r.saved ?? null);
+                if (!draft.d) return;
+                // The next entry starts clean: not with this one's date, note or dinas tick.
+                setDraft((x) => ({ n: x.n + 1 }));
+                window.history.replaceState(null, "", "/add");
+              }}
             />
           </div>
         </section>

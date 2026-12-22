@@ -25,6 +25,9 @@ test("paid less than ticked: oldest first, the shortfall stays as your spending"
   assert.equal(p.short, 80_000);
   assert.equal(p.extra, 0);
   assert.deepEqual(p.groups.map((g) => [g.month, g.due, g.amount]), [["2026-03", 50_000, 50_000], ["2026-04", 150_000, 70_000]]);
+  // expense by expense, not category by category
+  const mixed = plan([it(1, "2026-03-01", 60_000, 5), it(2, "2026-03-02", 30_000, 2), it(3, "2026-03-03", 90_000, 5)], 150_000);
+  assert.deepEqual(mixed.groups.map((g) => [g.category_id, g.amount]), [[5, 120_000], [2, 30_000]]);
 });
 
 test("nothing ticked: the whole payout is allowance", () => {

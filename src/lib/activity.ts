@@ -13,6 +13,7 @@ export type ActivityRow = {
   splittable: boolean; // false for the points part of a split bill: friends' parts are on its main row
   tags: string[];
   locked: string | null; // why it can't be edited; null = editable
+  goesToo: { title: string; amount: number }[]; // what else is deleted with it (friends' parts of a bill are in shares)
 };
 export type ActivityDay = { date: string; spent: number; rows: ActivityRow[] };
 
@@ -37,16 +38,20 @@ export function splitBills(entries: Entry[]): { shares: Map<number, Share[]>; li
     links.add(e.link_id!);
     shares.set(id, [...(shares.get(id) ?? []), { name: e.counterparty, amount: e.amount }]);
   }
-  const otherRows = new Set(entries.filter((e) => isBill(e) && links.has(e.link_id!) && holder.get(e.link_id!) !== e.id).map((e) => e.id));
+  const otherRows = new Set(entries.filter((e) => isBill(e) && holder.get(e.link_id!) !== e.id).map((e) => e.id));
   return { shares, links, otherRows };
 }
 
-/** link_ids of office payouts. Work this out from all entries, not a filtered list: the expenses may be in another month. */
+/** link_ids of office payouts. */
 export const payoutLinks = (all: Entry[]) => new Set(all.map((e) => e.reimbursed_by).filter((x): x is string => Boolean(x)));
 
-export function toActivity(entries: Entry[], receivableIds: number[], payouts: Set<string> = payoutLinks(entries)): ActivityDay[] {
+/** `all`: every entry, when `entries` is a filtered list. What a row belongs to may be outside the filter (another month, another type). */
+export function toActivity(entries: Entry[], receivableIds: number[], all: Entry[] = entries): ActivityDay[] {
   const owed = new Set(receivableIds);
-  const split = splitBills(entries);
+  const split = splitBills(all);
+  const payouts = payoutLinks(all);
+  const groups = new Map<string, Entry[]>();
+  for (const e of all) if (e.link_id) groups.set(e.link_id, [...(groups.get(e.link_id) ?? []), e]);
   const legs = new Map<string, number>();
   for (const e of entries) if (e.kind === "transfer" && e.link_id) legs.set(e.link_id, (legs.get(e.link_id) ?? 0) + 1);
 
@@ -63,8 +68,27 @@ export function toActivity(entries: Entry[], receivableIds: number[], payouts: S
   for (const d of list) d.rows.sort((a, b) => b.entry.id - a.entry.id);
   return list;
 
+  /** The other things that were saved together with this row, each named once. */
+  function together(e: Entry): ActivityRow["goesToo"] {
+    const out: ActivityRow["goesToo"] = [];
+    for (const x of (e.link_id && groups.get(e.link_id)) || []) {
+      if (x.id === e.id) continue;
+      const amount = Math.abs(x.amount);
+      if (x.kind === "transfer" && x.counterparty) {
+        if (x.account_id !== null && owed.has(x.account_id)) continue; // the other side of the same movement
+        if (!split.links.has(x.link_id!)) out.push({ title: x.amount > 0 ? `${x.counterparty} paid you back` : `You paid ${x.counterparty} back`, amount });
+        else if (!split.shares.has(e.id)) out.push({ title: `${x.counterparty}'s part`, amount });
+      } else if (x.kind === "transfer") {
+        if (x.amount < 0 && e.kind !== "transfer") out.push({ title: x.item.replace(/^Transfer · /, ""), amount });
+      } else {
+        out.push({ title: x.note?.includes("paid with points") ? `${x.item} (points)` : x.item, amount });
+      }
+    }
+    return out;
+  }
+
   function toRow(e: Entry): ActivityRow | null {
-    const base = { entry: e, title: e.item, amount: e.amount, shares: split.shares.get(e.id) ?? [], splittable: !split.otherRows.has(e.id), tags: [] as string[] };
+    const base = { entry: e, title: e.item, amount: e.amount, shares: split.shares.get(e.id) ?? [], splittable: !split.otherRows.has(e.id), tags: [] as string[], goesToo: together(e) };
     if (e.kind === "transfer") {
       if (e.counterparty) {
         if (e.link_id && split.links.has(e.link_id)) return null; // shown on the bill

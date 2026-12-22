@@ -5,6 +5,7 @@ import { useActionState, useEffect, useRef, useState } from "react";
 import { AlertCircle, ArrowRightLeft, Coins, Save } from "lucide-react";
 import type { ActionResult } from "@/app/actions";
 import { SplitBill } from "@/components/SplitBill";
+import { safely, submitWith } from "@/components/submit";
 import { currencyFor, formatCurrency } from "@/lib/format";
 import type { ItemMemory } from "@/lib/quickadd";
 import { resolveSplit, round2, type Share, type SplitState } from "@/lib/split";
@@ -24,6 +25,7 @@ export type Draft = {
   reimbursable?: boolean;
   split?: boolean;
   friends?: string[];
+  payment?: "Card" | "Cash" | null; // yen
 };
 
 type Props = {
@@ -88,7 +90,7 @@ const num = (s: string) => {
 const NO_SPLIT: SplitState = { mode: "even", included: true, mine: "", friends: [] };
 
 export function EntryForm({ user, categories, accounts, today, action, entry, shares, splittable = true, draft, submitLabel = "Save", onDone, onCancel, budgetInfo, balances, people = [], memory = [], defaultAccountId }: Props) {
-  const [state, formAction, pending] = useActionState(action, null);
+  const [state, formAction, pending] = useActionState(safely(action), null);
   const formRef = useRef<HTMLFormElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
   const isJpy = user === "jpy";
@@ -97,6 +99,10 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
   // The hidden "Owed to me" account is only used by split bills and Settle up,
   // except when editing a row that already sits in it (so saving doesn't move it).
   const list = accounts.accounts.filter((a) => a.kind !== "receivable" || a.id === entry?.account_id);
+  // An entry on an archived account keeps it, instead of quietly becoming "Unassigned" when you save.
+  if (entry && entry.account_id !== null && !list.some((a) => a.id === entry.account_id)) {
+    list.push({ id: entry.account_id, user_id: user, name: entry.account_name ?? "Archived account", kind: "bank", archived: true, sort_order: 999 });
+  }
   const firstAccount = (list.find((a) => a.id === defaultAccountId) ?? list.find((a) => a.kind !== "points" && a.kind !== "savings") ?? list[0])?.id ?? null;
   const mainDefault = entry ? entry.account_id : draft?.account_id !== undefined ? draft.account_id : firstAccount;
   const pointsDefault = (list.find((a) => a.kind === "points") ?? list[0])?.id ?? null;
@@ -126,7 +132,9 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
   const topupDefault = (list.find((a) => a.kind === "savings" && a.id !== mainDefault) ?? list.find((a) => a.kind === "bank" && a.id !== mainDefault) ?? list.find((a) => a.kind !== "points" && a.id !== mainDefault))?.id ?? null;
   const [topupAcc, setTopupAcc] = useState(topupDefault == null ? "" : String(topupDefault));
   // Category and account follow the item you type, until you pick them yourself.
-  const picked = useRef({ category: false, account: false, direction: Boolean(entry) });
+  // A refund (type Income in a spending category) keeps its type when you change the category.
+  const picked = useRef({ category: false, account: false, direction: direction === "Income" && !cat?.is_income });
+  const categoryOf = useRef<{ Expense?: number; Income?: number }>({}); // to go back to when you switch the type back
 
   function chooseCategory(id: number) {
     setCategoryId(id);
@@ -137,8 +145,11 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
 
   function chooseDirection(d: "Expense" | "Income") {
     picked.current.direction = true;
+    categoryOf.current[direction] = categoryId;
     setDirection(d);
-    if (Boolean(cat?.is_income) !== (d === "Income")) setCategoryId((categories.find((x) => x.is_income === (d === "Income")) ?? cat)?.id ?? categoryId);
+    const before = categoryOf.current[d];
+    if (before !== undefined) setCategoryId(before);
+    else if (Boolean(cat?.is_income) !== (d === "Income")) setCategoryId((categories.find((x) => x.is_income === (d === "Income")) ?? cat)?.id ?? categoryId);
   }
 
   function typeItem(text: string) {
@@ -178,7 +189,7 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
         }
         // Keep category, type and account for the next entry; clear the rest.
         formRef.current?.reset();
-        picked.current = { category: false, account: false, direction: false };
+        picked.current = { category: false, account: false, direction: direction === "Income" && !cat?.is_income };
         setItem("");
         setAmount("");
         setCashback("");
@@ -192,11 +203,12 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
 
-  const pm = entry?.payment_method === "Card" ? "Card" : "Cash";
+  const pm = (entry?.payment_method ?? draft?.payment) === "Card" ? "Card" : "Cash";
   const showAccounts = accounts.ready;
   const isExpense = direction === "Expense";
+  const hasAccounts = accounts.ready && list.length > 0; // splitting and paybacks move money through an account
   const showExtras = accounts.ready && !entry && isExpense;
-  const showSplit = accounts.ready && isExpense && splittable && !entry?.counterparty;
+  const showSplit = hasAccounts && isExpense && splittable && !entry?.counterparty;
   const nameOf = (id: string) => list.find((a) => String(a.id) === id)?.name ?? "Unassigned";
 
   const gross = num(amount);
@@ -220,7 +232,7 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
   const suggestions = entry ? [] : memory.filter((m) => m.key !== typedItem && (!typedItem || m.key.startsWith(typedItem))).slice(0, 6);
 
   return (
-    <form ref={formRef} action={formAction}>
+    <form ref={formRef} onSubmit={submitWith(formAction)}>
       {entry && <input type="hidden" name="id" value={entry.id} />}
       {entry && <input type="hidden" name="shares_shown" value={shares?.length ?? 0} />}
       <input type="hidden" name="category_name" value={cat?.name ?? ""} />
@@ -325,7 +337,7 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
 
       {showSplit && <SplitBill user={user} gross={gross} cashPart={round2(gross - pt)} state={split} onChange={setSplit} people={people} open={splitOpen} onToggle={setSplitOpen} />}
 
-      {accounts.ready && isExpense && !entry?.counterparty && (
+      {hasAccounts && isExpense && !entry?.counterparty && (
         <label className="check-card">
           {entry?.reimbursed_by ? (
             <input type="checkbox" checked disabled readOnly />

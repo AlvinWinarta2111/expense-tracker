@@ -8,6 +8,7 @@ import { deleteEntriesAction, updateEntryAction } from "@/app/actions";
 import { EntryForm } from "@/components/EntryForm";
 import { Shell } from "@/components/Modal";
 import { ShareMessage } from "@/components/ShareMessage";
+import { attempt } from "@/components/submit";
 import type { ActivityDay, ActivityRow } from "@/lib/activity";
 import { categoryColor, dayLabel, formatCurrency, formatDate } from "@/lib/format";
 import { billMessage } from "@/lib/split";
@@ -140,8 +141,13 @@ function EntrySheet({ user, row, today, categories, accounts, people, onClose, o
           <p className="dialog-copy">
             {isPayout ? "This removes the whole payout, and its expenses go back to awaiting reimbursement." : "This removes the entry for good."}
             {!isPayout && row.shares.length > 0 && ` ${row.shares.map((s) => s.name).join(" and ")} won't owe you for it any more.`}
-            {!isPayout && !row.shares.length && e.link_id && " Whatever was saved together with it (the other side of a transfer, cashback, a points payment) goes too, so your balances stay right."}
+            {!isPayout && row.goesToo.length > 0 && " These were saved together with it, so they go too:"}
           </p>
+          {!isPayout && row.goesToo.length > 0 && (
+            <ul className="dialog-list">
+              {row.goesToo.map((g, i) => <li key={i}><span>{g.title}</span><span className="amount">{formatCurrency(g.amount, user)}</span></li>)}
+            </ul>
+          )}
           {error && <div className="form-error" role="alert"><AlertCircle size={15} /> {error}</div>}
           <div className="form-actions">
             <button type="button" className="ghost-button" disabled={busy} onClick={() => setView("main")}>Keep it</button>
@@ -151,7 +157,7 @@ function EntrySheet({ user, row, today, categories, accounts, people, onClose, o
               disabled={busy}
               onClick={() =>
                 start(async () => {
-                  const res = await deleteEntriesAction([e.id]);
+                  const res = await attempt(() => deleteEntriesAction([e.id]));
                   if (res.ok) onDone(isPayout ? "Payout undone" : "Deleted");
                   else setError(res.error ?? "Couldn't delete. Try again.");
                 })
