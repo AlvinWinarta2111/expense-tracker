@@ -6,11 +6,26 @@ import type { ActionResult } from "@/app/actions";
 
 /** Runs a server action. A dropped connection becomes a message instead of an error page that loses what you typed. */
 export async function attempt(run: () => Promise<ActionResult>): Promise<ActionResult> {
+  if (!navigator.onLine) return { ok: false, error: "You're offline, so nothing was saved. Try again when you're back online." };
   try {
     return await run();
   } catch (e) {
     unstable_rethrow(e); // e.g. the redirect to the login page when your session has ended
-    return { ok: false, error: navigator.onLine ? "No answer from the server. Check your connection, and look in Entries before you save again." : "You're offline, so nothing was saved. Try again when you're back online." };
+    // It may have been saved just before the connection dropped, so don't promise it wasn't.
+    return { ok: false, error: "No answer from the server. Check your connection, and look in Entries before you save again." };
+  }
+}
+
+/**
+ * Loads the current numbers. Without a connection router.refresh() ends in the browser's error page and takes
+ * what you typed with it, so ask for something small first and stay on the page if that doesn't answer.
+ */
+export async function refreshIfOnline(router: { refresh: () => void }) {
+  try {
+    const res = await fetch("/icon.svg", { method: "HEAD", cache: "no-store" });
+    if (res.ok) router.refresh();
+  } catch {
+    // no connection
   }
 }
 

@@ -6,7 +6,7 @@ import { AlertCircle, SlidersHorizontal, Zap } from "lucide-react";
 import { addEntryAction, deleteEntriesAction, type SavedSummary } from "@/app/actions";
 import type { Draft } from "@/components/EntryForm";
 import { SavedCard } from "@/components/SavedCard";
-import { attempt } from "@/components/submit";
+import { attempt, refreshIfOnline } from "@/components/submit";
 import type { FormContext } from "@/lib/context";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { parseQuick } from "@/lib/quickadd";
@@ -32,6 +32,7 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
   const [fix, setFix] = useState<{ category_id?: number; account_id?: number | null }>({}); // corrected by hand
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<SavedSummary | null>(null);
+  const [notice, setNotice] = useState<string | null>(null); // when undoing failed
   const [undo, setUndo] = useState<{ saved: SavedSummary; text: string } | null>(null);
   const [busy, start] = useTransition();
 
@@ -72,6 +73,7 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
     }
     const before = text;
     setError(null);
+    setNotice(null);
     start(async () => {
       const res = await attempt(() => addEntryAction(null, form));
       if (!res.ok || !res.saved) {
@@ -150,6 +152,7 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
         </div>
       )}
 
+      {notice && <div className="form-error" role="alert" style={{ margin: "0 16px 14px" }}><AlertCircle size={15} /> {notice}</div>}
       {saved && <SavedCard user={user} saved={saved} onClose={() => setSaved(null)} />}
       {undo && (
         <div className="toast" role="status">
@@ -162,9 +165,9 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
               start(async () => {
                 const res = await attempt(() => deleteEntriesAction(undo.saved.ids));
                 setUndo(null);
-                setText(undo.text);
-                if (!res.ok) setError(res.error ?? "Couldn't undo.");
-                router.refresh();
+                if (res.ok) setText(undo.text); // back in the box, ready to correct
+                else setNotice(res.error ?? "Couldn't undo.");
+                refreshIfOnline(router);
               })
             }
           >

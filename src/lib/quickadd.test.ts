@@ -47,6 +47,8 @@ test("an item you've logged before brings its category and account back", () => 
   const d = q("MAKSI 40k");
   assert.deepEqual([d.item, d.category_id, d.account_id, d.categorySure], ["maksi", 2, 4, true]);
   assert.equal(q("maksi 40k main bank").account_id, 1); // what you type wins
+  // an account you've archived since isn't suggested
+  assert.equal(q("maksi 40k", { accounts: accounts.filter((a) => a.id !== 4) }).account_id, 1);
 });
 
 test("an item that is also a points wallet stays the item", () => {
@@ -79,7 +81,10 @@ test("a number before a word isn't a date, and neither is half a chicken", () =>
   assert.deepEqual([q("1 martabak manis 45k").item, q("1 martabak manis 45k").date], ["1 martabak manis", "2026-03-10"]);
   assert.deepEqual([q("beli 1 sepatu 300k").item, q("beli 1 sepatu 300k").date], ["Beli 1 sepatu", "2026-03-10"]);
   assert.deepEqual([q("ayam 1/2 ekor 45k").item, q("ayam 1/2 ekor 45k").date], ["Ayam 1/2 ekor", "2026-03-10"]);
-  assert.equal(q("lunch 35k 1/2").date, "2026-02-01");
+  // 1/2 is only a date when that day just went by
+  assert.deepEqual([q("nasi 1/2 20k").item, q("nasi 1/2 20k").date], ["Nasi 1/2", "2026-03-10"]);
+  assert.deepEqual([q("1/2 ayam 45k").item, q("1/2 ayam 45k").date], ["1/2 ayam", "2026-03-10"]);
+  assert.equal(q("lunch 35k 1/2", { today: "2026-02-03" }).date, "2026-02-01");
   assert.equal(q("lunch 35k 3 maret").date, "2026-03-03");
   assert.equal(q("lunch 35k 12 desember").date, "2025-12-12");
 });
@@ -106,7 +111,7 @@ test("money coming in", () => {
   const d = q("+ bonus 500k");
   assert.deepEqual([d.item, d.direction, d.category_id], ["Bonus", "Income", 1]);
   assert.equal(q("gaji 5jt").direction, "Income");
-  assert.equal(q("gaji maret 5jt").direction, "Income");
+  for (const t of ["gaji maret 5jt", "gaji bulan ini 7jt", "thr lebaran 5jt", "bonus akhir tahun 2jt", "gaji ke-13 5jt"]) assert.equal(q(t).direction, "Income", t);
   assert.deepEqual([q("+ refund 40k").moneyIn, q("refund 40k").moneyIn], [true, false]);
 });
 

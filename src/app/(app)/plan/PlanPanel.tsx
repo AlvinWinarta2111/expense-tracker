@@ -6,7 +6,7 @@ import { ArrowLeftRight, CalendarClock, Pause, Play, Plus, Save, Target, Trash2 
 import { createRecurringAction, deleteRecurringAction, saveBudgetsAction, toggleRecurringAction } from "@/app/actions";
 import { AccountSelect } from "@/components/EntryForm";
 import { ErrorLine, Shell, useDone } from "@/components/Modal";
-import { attempt, safely, submitWith } from "@/components/submit";
+import { attempt, refreshIfOnline, safely, submitWith } from "@/components/submit";
 import { categoryColor, currencyFor, formatCurrency, formatDate } from "@/lib/format";
 import { budgetTone } from "@/lib/stats";
 import type { AccountsState, Category } from "@/lib/types";
@@ -48,7 +48,7 @@ export function PlanPanel({ user, monthName, today, budgets, recurring, plan, ca
   const [busy, start] = useTransition();
 
   function flash(msg?: string) {
-    router.refresh();
+    refreshIfOnline(router);
     if (!msg) return;
     setToast(msg);
     setTimeout(() => setToast(null), 2600);

@@ -317,12 +317,13 @@ function EditAccountModal({ user, account, balance, onClose, onDone }: { user: s
           {canArchive ? "You can archive this account; its history stays in your entries." : "To archive it, transfer the balance out first."}
         </p>
         <ErrorLine state={state} />
+        {/* Save comes first in the page, because Enter presses a form's first button. On screen it's still last. */}
         <div className="form-actions">
-          <button type="submit" name="archive" value="1" className="ghost-button" formNoValidate disabled={pending || !canArchive} style={{ marginRight: "auto" }}>
+          <button type="submit" className="primary-button" disabled={pending} style={{ order: 3 }}>{pending ? "Saving…" : "Save"}</button>
+          <button type="submit" name="archive" value="1" className="ghost-button" formNoValidate disabled={pending || !canArchive} style={{ marginRight: "auto", order: 1 }}>
             <Archive size={14} /> Archive
           </button>
-          <button type="button" className="ghost-button" onClick={onClose}>Cancel</button>
-          <button type="submit" className="primary-button" disabled={pending}>{pending ? "Saving…" : "Save"}</button>
+          <button type="button" className="ghost-button" onClick={onClose} style={{ order: 2 }}>Cancel</button>
         </div>
       </form>
     </Shell>

@@ -101,9 +101,12 @@ function takeDate(text: string, today: string): { text: string; date: string } {
     const d = iso(y, month, day);
     return d && d > today ? iso(y - 1, month, day) : d;
   };
-  // "1/2 ekor" is half a chicken, not 1 February.
+  // "1/2 kg" is an amount of something, not 1 February.
   hit = /(?<![\d.,/])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?(?![\d/])(?!\s*(?:ekor|kg|kilo|gr?|gram|ons|l|ltr|liter|porsi|lusin|jam|hari|loyang|kotak|box|pack|dozen|kodi)\b)/i.exec(text);
-  if (hit) {
+  // Bare "1/2" or "3/4" is a fraction, unless that day just went by.
+  const fraction = hit && !hit[3] && /^(?:1\/[234]|2\/3|3\/4)$/.test(hit[0]);
+  const recent = hit && fraction ? past(Number(hit[1]), Number(hit[2])) : null;
+  if (hit && (!fraction || (recent && Date.parse(today) - Date.parse(recent) <= 14 * 86_400_000))) {
     const date = hit[3] ? iso(Number(hit[3]) + (hit[3].length === 2 ? 2000 : 0), Number(hit[2]), Number(hit[1])) : past(Number(hit[1]), Number(hit[2]));
     if (date) return { text: cut(text, hit), date };
   }
@@ -206,7 +209,7 @@ export function parseQuick(input: string, ctx: QuickContext): QuickDraft | null 
   const remembered = similar && normal.find((c) => c.id === similar.category_id);
   // "gaji", "gaji maret", "bonus" are income. "bayar gaji mbak" or "tiket masuk" only mention the word: spending, but worth a check.
   const incomeWord = /\b(?:gaji|salary|bonus|thr|masuk|terima|received|income)\b/i.test(raw);
-  const incomeOnly = new RegExp(`^(?:gaji|salary|bonus|thr|income|uang masuk)(?:\\s+(?:bulan|${MONTH_NAME}|\\d{4}))*$`, "i").test(raw);
+  const incomeOnly = new RegExp(`^(?:gaji|salary|bonus|thr|income|uang masuk)(?:\\s+(?:bulan|ini|lalu|awal|akhir|tahun|lebaran|natal|kantor|ke-?13|${MONTH_NAME}|\\d{2,4}))*$`, "i").test(raw);
   const income = plus || incomeOnly || Boolean(exact && remembered?.is_income);
   const hint = HINTS.find((h) => h.words.test(key));
   const guessed = hint && normal.find((c) => !c.is_income && hint.category.test(c.name));
@@ -221,7 +224,8 @@ export function parseQuick(input: string, ctx: QuickContext): QuickDraft | null 
     payment: paid ? (paid[1].toLowerCase() === "card" ? "Card" : "Cash") : null,
     category_id: (category ?? fallback)?.id ?? 0,
     categorySure: Boolean(category) && (income || exact !== undefined || !incomeWord),
-    account_id: acc.account?.id ?? similar?.account_id ?? ctx.defaultAccountId,
+    // Only accounts you still use: one you archived since isn't suggested.
+    account_id: acc.account?.id ?? ctx.accounts.find((x) => x.id === similar?.account_id)?.id ?? ctx.defaultAccountId,
     date: d.date,
     reimbursable: reimbursable && !income,
     split: f.split && !income,

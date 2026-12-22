@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { BarChart3, CalendarClock, HandCoins, LayoutDashboard, LogOut, Menu, Plus, PlusCircle, ReceiptText, Wallet } from "lucide-react";
 import { logoutAction } from "@/app/actions";
 import { BrandLogo } from "./BrandLogo";
+import { refreshIfOnline } from "./submit";
 
 const NAV = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
@@ -32,7 +33,7 @@ export function Sidebar({ user, currency }: { user: string; currency: string }) 
     let left = Date.now();
     const change = () => {
       if (document.visibilityState === "hidden") left = Date.now();
-      else if (Date.now() - left > 60_000) router.refresh();
+      else if (Date.now() - left > 60_000) refreshIfOnline(router);
     };
     document.addEventListener("visibilitychange", change);
     return () => document.removeEventListener("visibilitychange", change);

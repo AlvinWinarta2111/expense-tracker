@@ -525,6 +525,7 @@ export async function settleUpAction(_prev: ActionResult | null, form: FormData)
     const key = personKey(person);
     const owed = round2((await receivableRows(user, receivables.map((r) => r.id))).filter((r) => r.counterparty && personKey(r.counterparty) === key).reduce((s, r) => s + r.amount, 0));
     // The page may be out of date (another tab, a bill added since). Never settle an amount you weren't shown.
+    if (Math.abs(owed) < 0.005) return fail(`${person} has already settled up, so nothing was saved.`);
     if (Math.abs(round2(Number(form.get("owed_shown") ?? NaN)) - owed) >= 0.005 || !form.has("owed_shown")) return fail(`What ${person} owes has changed in the meantime. Check the new amount above and save again.`);
     const plan = planSettle(owed, received, resolve);
     if (typeof plan === "string") return fail(plan);

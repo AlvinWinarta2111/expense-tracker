@@ -145,11 +145,11 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
 
   function chooseDirection(d: "Expense" | "Income") {
     picked.current.direction = true;
-    categoryOf.current[direction] = categoryId;
     setDirection(d);
-    const before = categoryOf.current[d];
-    if (before !== undefined) setCategoryId(before);
-    else if (Boolean(cat?.is_income) !== (d === "Income")) setCategoryId((categories.find((x) => x.is_income === (d === "Income")) ?? cat)?.id ?? categoryId);
+    if (Boolean(cat?.is_income) === (d === "Income") || !cat) return; // the category already fits
+    categoryOf.current[direction] = categoryId;
+    const before = categories.find((x) => x.id === categoryOf.current[d] && x.is_income === (d === "Income"));
+    setCategoryId((before ?? categories.find((x) => x.is_income === (d === "Income")) ?? cat).id);
   }
 
   function typeItem(text: string) {
@@ -189,7 +189,8 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
         }
         // Keep category, type and account for the next entry; clear the rest.
         formRef.current?.reset();
-        picked.current = { category: false, account: false, direction: direction === "Income" && !cat?.is_income };
+        picked.current = { category: false, account: false, direction: false };
+        if (!cat?.is_income) setDirection("Expense"); // after a refund, the next entry is spending again
         setItem("");
         setAmount("");
         setCashback("");

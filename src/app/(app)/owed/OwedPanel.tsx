@@ -7,7 +7,7 @@ import { AlertCircle, Briefcase, HandCoins, MessageCircle, Undo2, Users } from "
 import { deleteEntriesAction, recordPayoutAction, settleUpAction, type ActionResult } from "@/app/actions";
 import { AccountSelect } from "@/components/EntryForm";
 import { ErrorLine, Shell, useDone } from "@/components/Modal";
-import { attempt, safely, submitWith } from "@/components/submit";
+import { attempt, refreshIfOnline, safely, submitWith } from "@/components/submit";
 import { ShareMessage } from "@/components/ShareMessage";
 import { currencyFor, formatCurrency, formatDate, monthLabel } from "@/lib/format";
 import { planPayout, type Payback } from "@/lib/reimburse";
@@ -26,7 +26,7 @@ type Props = {
   defaultAccountId: number | null;
 };
 
-type Modal = { type: "payout" } | { type: "settle"; person: PersonBalance } | { type: "remind"; person: PersonBalance } | { type: "undo"; payback: Payback } | null;
+type Modal = { type: "payout"; office: Entry[] } | { type: "settle"; person: PersonBalance } | { type: "remind"; person: PersonBalance } | { type: "undo"; payback: Payback } | null;
 
 export function OwedPanel({ user, today, office, officeTotal, people, history, accounts, categories, defaultAccountId }: Props) {
   const router = useRouter();
@@ -56,7 +56,7 @@ export function OwedPanel({ user, today, office, officeTotal, people, history, a
               <div className="section-kicker"><Briefcase size={11} /> Office · dinas</div>
               <h2>{formatCurrency(officeTotal, user)}</h2>
             </div>
-            {office.length > 0 && <button className="primary-button" onClick={() => setModal({ type: "payout" })}><HandCoins size={15} /> Office paid</button>}
+            {office.length > 0 && <button className="primary-button" onClick={() => setModal({ type: "payout", office })}><HandCoins size={15} /> Office paid</button>}
           </div>
           {office.length ? (
             <>
@@ -140,7 +140,7 @@ export function OwedPanel({ user, today, office, officeTotal, people, history, a
         </section>
       )}
 
-      {modal?.type === "payout" && <PayoutModal user={user} office={office} accounts={accounts} defaultAccountId={defaultAccountId} categories={categories} today={today} onClose={() => setModal(null)} onDone={done} />}
+      {modal?.type === "payout" && <PayoutModal user={user} office={modal.office} accounts={accounts} defaultAccountId={defaultAccountId} categories={categories} today={today} onClose={() => { setModal(null); refreshIfOnline(router); }} onDone={done} />}
       {settling && <SettleModal user={user} person={settling} accounts={accounts} defaultAccountId={defaultAccountId} categories={spendCategories} today={today} onClose={() => setModal(null)} onDone={done} />}
       {modal?.type === "remind" && (
         <Shell kicker="Reminder" title={modal.person.name} onClose={() => setModal(null)}>
@@ -154,14 +154,6 @@ export function OwedPanel({ user, today, office, officeTotal, people, history, a
       {toast && <div className="toast" role="status">{toast}</div>}
     </>
   );
-}
-
-/** A refusal usually means the page was out of date: load the current numbers behind the message. */
-function useRefreshOnError(state: ActionResult | null) {
-  const router = useRouter();
-  useEffect(() => {
-    if (state?.error) router.refresh();
-  }, [state, router]);
 }
 
 function UndoModal({ payback, user, onClose, onDone }: { payback: Payback; user: string; onClose: () => void; onDone: (m?: string) => void }) {
@@ -195,6 +187,8 @@ function UndoModal({ payback, user, onClose, onDone }: { payback: Payback; user:
   );
 }
 
+// `office` is the list from when the sheet was opened, on purpose. If those expenses turn out to be paid back already,
+// saving again must be refused again, not quietly turn the whole payout into allowance.
 function PayoutModal({
   user,
   office,
@@ -216,7 +210,6 @@ function PayoutModal({
 }) {
   const [state, action, pending] = useActionState(safely(recordPayoutAction), null);
   useDone(state, onDone);
-  useRefreshOnError(state);
   const symbol = currencyFor(user).symbol;
   const [picked, setPicked] = useState<Set<number>>(new Set(office.map((e) => e.id)));
   const [amount, setAmount] = useState("");
@@ -332,13 +325,17 @@ function SettleModal({
 }) {
   const [state, action, pending] = useActionState(safely(settleUpAction), null);
   useDone(state, onDone);
-  useRefreshOnError(state);
   const symbol = currencyFor(user).symbol;
   const owed = person.balance;
   const youOwe = owed < 0; // they paid extra earlier; now you're paying them back
   const [amount, setAmount] = useState(String(Math.abs(owed)));
   const [into, setInto] = useState(String((accounts.find((a) => a.id === defaultAccountId) ?? accounts.find((a) => a.kind === "bank") ?? accounts[0])?.id ?? ""));
   const [choice, setChoice] = useState<"keep" | "close" | null>(null);
+  const router = useRouter();
+  useEffect(() => {
+    if (state?.error) refreshIfOnline(router); // usually means the page was out of date: load the current amount
+  }, [state, router]);
+  useEffect(() => setChoice(null), [owed]); // "let the rest go" was about the old amount
   const entered = amount.trim() === "" ? 0 : Math.abs(Number(amount));
   const received = youOwe ? -entered : entered;
   const diff = Number.isFinite(received) ? Math.round((owed - received) * 100) / 100 : 0;
