@@ -8,12 +8,16 @@ import type { Account, Entry } from "./types";
 
 export type MonthStats = { income: number; spent: number; cashback: number; saved: number };
 
-export function monthStats(entries: Entry[], month: string): MonthStats {
+/** The date an entry counts toward: a payback received later still belongs to the month of the original expense. */
+export const statDate = (e: Pick<Entry, "budget_date" | "entry_date">) => e.budget_date ?? e.entry_date;
+
+/** upToDay: only count the first days of the month, to compare "so far" with the same point in another month. */
+export function monthStats(entries: Entry[], month: string, upToDay = 31): MonthStats {
   let income = 0;
   let spent = 0;
   let cashback = 0;
   for (const e of entries) {
-    if (e.month !== month) continue;
+    if (e.month !== month || (upToDay < 31 && Number(statDate(e).slice(8, 10)) > upToDay)) continue;
     if (e.kind === "cashback") cashback += e.amount;
     else if (e.kind === "transfer") continue;
     else if (e.is_income) income += e.amount;
@@ -38,10 +42,12 @@ export function spendingByCategory(entries: Entry[], month: string): CategoryTot
     cur.total += e.amount;
     map.set(key, cur);
   }
-  const rows = [...map.entries()].map(([name, v]) => ({ name, category_id: v.category_id, total: Math.abs(v.total), color: v.color }));
-  const sum = rows.reduce((s, r) => s + r.total, 0);
+  // Spending is stored negative, so flip the sign. Paybacks and refunds reduce it; if a category got back
+  // more than it spent, its total is negative (it must not show up as spending).
+  const rows = [...map.entries()].map(([name, v]) => ({ name, category_id: v.category_id, total: -v.total || 0, color: v.color }));
+  const sum = rows.reduce((s, r) => s + Math.max(r.total, 0), 0);
   return rows
-    .map((r) => ({ ...r, pct: sum ? Math.round((r.total / sum) * 1000) / 10 : 0 }))
+    .map((r) => ({ ...r, pct: sum ? Math.round((Math.max(r.total, 0) / sum) * 1000) / 10 : 0 }))
     .sort((a, b) => b.total - a.total);
 }
 
@@ -81,7 +87,8 @@ export function accountBalances(entries: Entry[], accounts: Account[], month: st
     const row = e.account_id !== null ? byId.get(e.account_id)! : unassigned;
     row.balance += e.amount;
     row.count += 1;
-    if (e.month === month && !(e.link_id && allocations.has(e.link_id))) {
+    // The real date here, not e.month: the money moved when it moved.
+    if (e.entry_date.slice(0, 7) === month && !(e.link_id && allocations.has(e.link_id))) {
       if (e.amount >= 0) row.monthIn += e.amount;
       else row.monthOut -= e.amount;
     }

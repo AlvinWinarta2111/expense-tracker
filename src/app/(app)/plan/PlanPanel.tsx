@@ -83,7 +83,7 @@ export function PlanPanel({ user, monthName, today, budgets, recurring, plan, ca
         {recurring.length ? (
           <div className="recent-list">
             {recurring.map((r) => (
-              <div key={r.id} className={`recent-row ${r.active ? "" : "paused"}`}>
+              <div key={r.id} className={`recent-row rec-row ${r.active ? "" : "paused"}`}>
                 <span className="recent-icon" style={{ background: r.isTransfer ? "#8A8A84" : r.amount > 0 ? "var(--green)" : "var(--maroon)" }}>
                   {r.isTransfer ? <ArrowLeftRight size={14} /> : <CalendarClock size={14} />}
                 </span>
@@ -223,7 +223,7 @@ function RecurringModal({
   const [categoryId, setCategoryId] = useState(categories.find((c) => !c.is_income)?.id ?? categories[0]?.id ?? 0);
   const [direction, setDirection] = useState<"Expense" | "Income" | "Transfer">("Expense");
   const isTransfer = direction === "Transfer";
-  const list = accounts.accounts;
+  const list = accounts.accounts.filter((a) => a.kind !== "receivable"); // "Owed to me" is only for Paid for others / Settle up
   const [day, setDay] = useState(Number(today.slice(8, 10)));
   const cat = categories.find((c) => c.id === categoryId);
   const passed = Number(today.slice(8, 10)) > day;

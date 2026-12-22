@@ -8,12 +8,14 @@ import {
   LabelList,
   Line,
   LineChart,
+  ReferenceDot,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
 import { COLORS, categoryColor, formatCompact, formatCurrency, monthLabel } from "@/lib/format";
+import type { PacePoint } from "@/lib/month";
 import type { CategoryTotal, TrendPoint } from "@/lib/stats";
 
 const axisTick = { fill: COLORS.muted, fontSize: 11 };
@@ -111,6 +113,63 @@ export function CategoryChart({ data, user }: { data: CategoryTotal[]; user: str
           </Bar>
         </BarChart>
       </ResponsiveContainer>
+    </div>
+  );
+}
+
+const PACE = { now: COLORS.maroon, last: "#b9a79a", even: "#8f8c83" };
+
+function PaceTip({ active, payload, month, user }: { active?: boolean; payload?: { payload: PacePoint }[]; month: string; user: string }) {
+  if (!active || !payload?.length) return null;
+  const p = payload[0].payload;
+  return (
+    <div className="chart-tooltip">
+      <b>{p.day} {monthLabel(month)}</b>
+      {p.spent !== null && <div><i style={{ background: PACE.now }} /> Spent so far: {formatCurrency(p.spent, user)}</div>}
+      {p.pace !== null && <div><i style={{ background: PACE.even }} /> Even pace: {formatCurrency(p.pace, user)}</div>}
+      {p.last !== null && <div><i style={{ background: PACE.last }} /> Month before: {formatCurrency(p.last, user)}</div>}
+    </div>
+  );
+}
+
+/** Running total of the month's spending against an even spend of the budget (and the month before, when it's complete enough to compare). */
+export function PaceChart({ data, user, month, compare, height = 230 }: { data: PacePoint[]; user: string; month: string; compare: boolean; height?: number }) {
+  const points = compare ? data : data.map((d) => ({ ...d, last: null }));
+  const now = [...data].reverse().find((d) => d.spent !== null);
+  const hasBudget = data[0]?.pace !== null;
+  const days = data.length;
+  const summary = now ? `Spent ${formatCurrency(now.spent, user)} by day ${now.day}${now.pace !== null ? `; an even pace would be ${formatCurrency(now.pace, user)}` : ""}.` : "Nothing spent yet.";
+  return (
+    <div className="chart-box">
+      <div role="img" aria-label={summary}>
+        <ResponsiveContainer width="100%" height={height}>
+          <LineChart data={points} margin={{ top: 22, right: 18 }}>
+            <CartesianGrid vertical={false} stroke={COLORS.line} />
+            <XAxis dataKey="day" type="number" domain={[1, days]} ticks={[1, 8, 15, 22, days]} tick={axisTick} axisLine={false} tickLine={false} />
+            <YAxis tickFormatter={(v: number) => formatCompact(v, user)} tick={axisTick} axisLine={false} tickLine={false} width={58} />
+            <Tooltip content={<PaceTip month={month} user={user} />} cursor={{ stroke: PACE.even, strokeWidth: 1 }} />
+            {hasBudget && <Line isAnimationActive={false} dataKey="pace" stroke={PACE.even} strokeWidth={1.5} strokeDasharray="5 5" dot={false} activeDot={false} />}
+            {compare && <Line isAnimationActive={false} dataKey="last" stroke={PACE.last} strokeWidth={2} dot={false} activeDot={{ r: 4 }} />}
+            <Line isAnimationActive={false} dataKey="spent" stroke={PACE.now} strokeWidth={2.5} dot={false} activeDot={{ r: 5 }} />
+            {now && (
+              <ReferenceDot
+                x={now.day}
+                y={now.spent!}
+                r={5}
+                fill={PACE.now}
+                stroke="#fffdf9"
+                strokeWidth={2}
+                label={{ value: formatCompact(now.spent!, user), position: now.day > days * 0.8 ? "left" : "top", offset: 9, fill: COLORS.ink, fontSize: 12, fontWeight: 700 }}
+              />
+            )}
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+      <div className="legend" style={{ paddingLeft: 62 }}>
+        <span><i style={{ background: PACE.now }} /> This month</span>
+        {hasBudget && <span><i className="dash" style={{ borderColor: PACE.even }} /> Even pace to budget</span>}
+        {compare && <span><i style={{ background: PACE.last }} /> Month before</span>}
+      </div>
     </div>
   );
 }

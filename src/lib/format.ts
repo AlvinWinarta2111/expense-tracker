@@ -13,7 +13,8 @@ export function currencyFor(user: string): CurrencyCfg {
 
 export function formatNumber(value: number, user: string, decimals?: number): string {
   const cfg = currencyFor(user);
-  const d = decimals ?? cfg.decimals;
+  // Whole amounts are shown without ",00"; decimals only appear when there are any.
+  const d = decimals ?? (Math.round((value ?? 0) * 100) % 100 === 0 ? 0 : cfg.decimals);
   const fixed = Math.abs(value ?? 0).toFixed(d);
   const [int, frac] = fixed.split(".");
   const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, cfg.thousands);
@@ -22,7 +23,8 @@ export function formatNumber(value: number, user: string, decimals?: number): st
 }
 
 export function formatCurrency(value: number | null | undefined, user: string): string {
-  return `${currencyFor(user).symbol} ${formatNumber(value ?? 0, user)}`;
+  const text = `${currencyFor(user).symbol} ${formatNumber(Math.abs(value ?? 0), user)}`;
+  return (value ?? 0) < 0 && /[1-9]/.test(text) ? `−${text}` : text;
 }
 
 /** Compact axis label, e.g. Rp 1,2jt / ¥120k */
@@ -64,6 +66,7 @@ export function categoryColor(name: string | null | undefined, fallback?: string
 
 export const ACCOUNT_KINDS = [
   { value: "bank", label: "Bank account" },
+  { value: "savings", label: "Savings" },
   { value: "ewallet", label: "E-wallet" },
   { value: "cash", label: "Cash" },
   { value: "points", label: "Points / coins" },
@@ -71,15 +74,18 @@ export const ACCOUNT_KINDS = [
 ] as const;
 
 export function accountKindLabel(kind: string): string {
+  if (kind === "receivable") return "Owed to you";
   return ACCOUNT_KINDS.find((k) => k.value === kind)?.label ?? kind;
 }
 
 export const ACCOUNT_KIND_COLORS: Record<string, string> = {
   bank: "#3F7FBF",
+  savings: "#1f5a45",
   ewallet: "#2E9C8A",
   cash: "#a96f26",
   points: "#D98A2B",
   credit: "#6b1f2a",
+  receivable: "#7A6BC9",
 };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -98,4 +104,15 @@ export function shiftMonth(month: string, delta: number): string {
 export function formatDate(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
   return `${d} ${MONTHS[m - 1]} ${y}`;
+}
+
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** "Today", "Yesterday" or "Tue 22 Dec" (with the year when it isn't this one). */
+export function dayLabel(iso: string, today: string): string {
+  if (iso === today) return "Today";
+  const date = new Date(`${iso}T00:00:00Z`);
+  if (Date.parse(`${today}T00:00:00Z`) - date.getTime() === 86_400_000) return "Yesterday";
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${DAYS[date.getUTCDay()]} ${d} ${MONTHS[m - 1]}${iso.slice(0, 4) === today.slice(0, 4) ? "" : ` ${y}`}`;
 }

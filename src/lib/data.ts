@@ -59,6 +59,10 @@ type RawEntry = {
   payment_method?: string | null;
   account_id?: number | null;
   link_id?: string | null;
+  counterparty?: string | null;
+  reimbursable?: boolean | null;
+  reimbursed_by?: string | null;
+  budget_date?: string | null;
   categories: { name: string; is_income: boolean; color: string; kind?: CategoryKind } | null;
 };
 
@@ -105,8 +109,12 @@ export async function getEntries(userId: string, accounts: Account[] | Promise<A
       account_id: accountId,
       account_name: accountId !== null ? accountName.get(accountId) ?? "Archived account" : null,
       link_id: r.link_id ?? null,
+      counterparty: r.counterparty ?? null,
+      reimbursable: Boolean(r.reimbursable),
+      reimbursed_by: r.reimbursed_by ?? null,
+      budget_date: r.budget_date ?? null,
       running_balance: running,
-      month: r.entry_date.slice(0, 7),
+      month: (r.budget_date ?? r.entry_date).slice(0, 7),
     };
   });
 }
@@ -120,22 +128,74 @@ export type EntryRow = {
   payment_method: string | null;
   account_id?: number | null; // only sent once the migration has run
   link_id?: string | null;
+  counterparty?: string | null; // split bills and settle up (migration 005, like the ones below)
+  reimbursable?: boolean;
+  budget_date?: string | null;
 };
 
-function stripUnset(row: EntryRow) {
-  const out: Record<string, unknown> = { ...row };
-  if (row.account_id === undefined) delete out.account_id;
-  if (row.link_id === undefined) delete out.link_id;
-  return out;
+/** Leaves out columns that weren't set, so they keep their value (or default) in the database. */
+function stripUnset<T extends object>(row: T) {
+  return Object.fromEntries(Object.entries(row).filter(([, v]) => v !== undefined));
 }
 
-/** Inserts one or more rows in a single request (all succeed or none do). */
-export async function insertEntries(userId: string, rows: EntryRow[]) {
-  if (!rows.length) return;
-  const { error } = await supabase()
+/** Inserts one or more rows in a single request (all succeed or none do). Returns their ids. */
+export async function insertEntries(userId: string, rows: EntryRow[]): Promise<number[]> {
+  if (!rows.length) return [];
+  // In a bulk insert, a column that only some rows have is sent as null for the others, and "reimbursable" can't be null.
+  const flagged = rows.some((r) => r.reimbursable !== undefined);
+  const { data, error } = await supabase()
     .from("entries")
-    .insert(rows.map((r) => ({ ...stripUnset(r), user_id: userId })));
+    .insert(rows.map((r) => ({ ...stripUnset(flagged ? { ...r, reimbursable: r.reimbursable ?? false } : r), user_id: userId })))
+    .select("id");
   if (error) throw new Error(error.message);
+  return (data ?? []).map((r: { id: number }) => r.id);
+}
+
+export type EntryPatch = { id: number; reimbursed_by?: string | null; if_awaiting?: boolean } & Partial<EntryRow>;
+
+/** Adds, changes and removes entries as one all-or-nothing step (database function ems_apply, migration 005). */
+export async function applyChanges(userId: string, c: { insert?: EntryRow[]; update?: EntryPatch[]; remove?: number[] }) {
+  const { error } = await supabase().rpc("ems_apply", {
+    p_user: userId,
+    p_insert: (c.insert ?? []).map(stripUnset),
+    p_update: (c.update ?? []).map(stripUnset),
+    p_delete: [...new Set(c.remove ?? [])],
+  });
+  if (error) throw new Error(error.code === "PGRST202" ? "Run supabase/migrations/005_split_dinas_savings.sql in Supabase first." : error.message);
+}
+
+export type StoredEntry = {
+  id: number;
+  item: string;
+  entry_date: string;
+  category_id: number;
+  amount: number;
+  account_id: number | null;
+  link_id: string | null;
+  counterparty: string | null;
+  reimbursable: boolean;
+  reimbursed_by: string | null;
+  budget_date: string | null;
+};
+
+/** Current rows straight from the database (never trust amounts sent by the browser). */
+export async function getRows(userId: string, by: { ids: number[] } | { link: string }): Promise<StoredEntry[]> {
+  const q = supabase().from("entries").select("*").eq("user_id", userId);
+  const { data, error } = await ("ids" in by ? q.in("id", by.ids) : q.eq("link_id", by.link)).order("id");
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as RawEntry[]).map((r) => ({
+    id: r.id,
+    item: r.item,
+    entry_date: r.entry_date,
+    category_id: r.category_id,
+    amount: Number(r.amount),
+    account_id: r.account_id ?? null,
+    link_id: r.link_id ?? null,
+    counterparty: r.counterparty ?? null,
+    reimbursable: Boolean(r.reimbursable),
+    reimbursed_by: r.reimbursed_by ?? null,
+    budget_date: r.budget_date ?? null,
+  }));
 }
 
 export async function updateEntry(userId: string, id: number, row: EntryRow) {
@@ -143,12 +203,38 @@ export async function updateEntry(userId: string, id: number, row: EntryRow) {
   if (error) throw new Error(error.message);
 }
 
-/** Deletes the given entries plus anything linked to them (other transfer leg, cashback, points payment). */
+/** Whether this link_id is an office payout, i.e. some expense was paid back by it. */
+export async function isPayout(userId: string, link: string): Promise<boolean> {
+  const { data, error } = await supabase().from("entries").select("id").eq("user_id", userId).eq("reimbursed_by", link).limit(1);
+  if (error && !isMissingSchema(error)) throw new Error(error.message);
+  return Boolean(data?.length);
+}
+
+/**
+ * Deletes the given entries plus anything linked to them (other transfer leg, cashback, points payment, friends' shares).
+ * Deleting an office payout puts its expenses back to "awaiting".
+ */
 export async function deleteEntries(userId: string, ids: number[]): Promise<number> {
   if (!ids.length) return 0;
   const { data: picked, error: e1 } = await supabase().from("entries").select("*").eq("user_id", userId).in("id", ids);
   if (e1) throw new Error(e1.message);
   const links = [...new Set((picked ?? []).map((r: { link_id?: string | null }) => r.link_id).filter(Boolean))] as string[];
+
+  // An expense the office already paid back can't go on its own: the payout would be left without it.
+  const paidBack = (picked ?? []).find((r: { reimbursed_by?: string | null }) => r.reimbursed_by && !links.includes(r.reimbursed_by));
+  if (paidBack) throw new Error(`"${paidBack.item}" was already paid back by the office. Undo that payout first (Owed to me → Paid back), then delete it.`);
+
+  if (links.length) {
+    const { data: marked, error: e2 } = await supabase().from("entries").select("id").eq("user_id", userId).in("reimbursed_by", links);
+    if (e2 && !isMissingSchema(e2)) throw new Error(e2.message);
+    if (marked?.length) {
+      const { data: linked, error: e3 } = await supabase().from("entries").select("id").eq("user_id", userId).in("link_id", links);
+      if (e3) throw new Error(e3.message);
+      const remove = [...new Set([...ids, ...(linked ?? []).map((r: { id: number }) => r.id)])];
+      await applyChanges(userId, { remove, update: marked.filter((r: { id: number }) => !remove.includes(r.id)).map((r: { id: number }) => ({ id: r.id, reimbursed_by: null })) });
+      return remove.length;
+    }
+  }
 
   let q = supabase().from("entries").delete({ count: "exact" }).eq("user_id", userId);
   q = links.length ? q.or(`id.in.(${ids.join(",")}),link_id.in.(${links.join(",")})`) : q.in("id", ids);
@@ -182,6 +268,40 @@ export async function accountBalance(userId: string, accountId: number): Promise
   const { data, error } = await supabase().from("entries").select("amount").eq("user_id", userId).eq("account_id", accountId);
   if (error) throw new Error(error.message);
   return (data ?? []).reduce((s: number, r: { amount: number | string }) => s + Number(r.amount), 0);
+}
+
+export const RECEIVABLE_NAME = "Owed to me";
+
+/** The hidden "Owed to me" account, created the first time you pay for someone. */
+export async function ensureReceivable(userId: string, acc: AccountsState): Promise<Account> {
+  const existing = acc.accounts.find((a) => a.kind === "receivable");
+  if (existing) return existing;
+  try {
+    return await insertAccount(userId, RECEIVABLE_NAME, "receivable", acc.accounts.length);
+  } catch (e) {
+    // Name taken by an ordinary account: use a different name rather than fail.
+    if (/already have an account/.test((e as Error).message)) return insertAccount(userId, `${RECEIVABLE_NAME} (IOU)`, "receivable", acc.accounts.length);
+    throw e;
+  }
+}
+
+/** Every "Owed to me" row (all receivable accounts), for working out one person's balance on the server. */
+export async function receivableRows(userId: string, accountIds: number[]): Promise<{ amount: number; counterparty: string | null }[]> {
+  if (!accountIds.length) return [];
+  const out: { amount: number; counterparty: string | null }[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase()
+      .from("entries")
+      .select("id, amount, counterparty")
+      .eq("user_id", userId)
+      .in("account_id", accountIds)
+      .order("id")
+      .range(from, from + PAGE - 1);
+    if (error) throw new Error(error.message);
+    out.push(...(data ?? []).map((r: { amount: number | string; counterparty: string | null }) => ({ amount: Number(r.amount), counterparty: r.counterparty })));
+    if (!data || data.length < PAGE) break;
+  }
+  return out;
 }
 
 /** Sum of entries with no account (logged before accounts existed). */

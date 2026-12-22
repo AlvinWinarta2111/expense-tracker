@@ -1,0 +1,152 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { billMessage, divideBill, owedByPerson, parseShares, planSettle, reminderMessage, resolveSplit, splitBill, type SplitState } from "./split.ts";
+import type { Entry } from "./types.ts";
+
+const sum = (a: number[]) => a.reduce((s, x) => s + x, 0);
+
+test("even split: friends pay the same whole amount, you take the leftover rupiah", () => {
+  assert.deepEqual(divideBill(100_000, "even", 0, [0, 0]), { mine: 33_334, friends: [33_333, 33_333] });
+  assert.deepEqual(divideBill(90_000, "even", 0, [0]), { mine: 45_000, friends: [45_000] });
+});
+
+test("even split without you: friends cover the whole bill", () => {
+  assert.deepEqual(divideBill(100_000, "even", null, [0, 0, 0]), { mine: 0, friends: [33_334, 33_333, 33_333] });
+  assert.deepEqual(divideBill(72_000, "even", null, [0]), { mine: 0, friends: [72_000] });
+});
+
+test("by order: tax and service are spread in proportion", () => {
+  // menu prices 210.000, bill 231.000 (+10%)
+  assert.deepEqual(divideBill(231_000, "order", 80_000, [70_000, 60_000]), { mine: 88_000, friends: [77_000, 66_000] });
+});
+
+test("by order: a discount is spread too, and not ordering anything yourself is fine", () => {
+  assert.deepEqual(divideBill(150_000, "order", 100_000, [100_000]), { mine: 75_000, friends: [75_000] });
+  assert.deepEqual(divideBill(100_001, "order", 0, [30_000, 60_000]), { mine: 0, friends: [33_333, 66_668] });
+});
+
+test("exact amounts are used as typed", () => {
+  assert.deepEqual(divideBill(300_000, "exact", 0, [200_000]), { mine: 100_000, friends: [200_000] });
+});
+
+test("shares always add up to exactly the bill, never negative for you", () => {
+  let seed = 7;
+  const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let i = 0; i < 3000; i++) {
+    const gross = 1 + rnd(2_000_000);
+    const friends = Array.from({ length: 1 + rnd(7) }, () => rnd(200_000));
+    for (const mode of ["even", "order"] as const) {
+      for (const me of [null, 0, 1, rnd(150_000)]) {
+        const r = divideBill(gross, mode, me, friends);
+        assert.equal(r.mine + sum(r.friends), gross, `${mode} ${gross} ${me} ${friends}`);
+        assert.ok(r.mine >= 0 && r.friends.every((f) => f >= 0 && Number.isInteger(f)));
+      }
+    }
+  }
+});
+
+test("nothing entered yet doesn't blow up", () => {
+  assert.deepEqual(divideBill(0, "even", 0, [0]), { mine: 0, friends: [0] });
+  assert.deepEqual(divideBill(50_000, "order", 0, [0, 0]), { mine: 50_000, friends: [0, 0] });
+  assert.deepEqual(divideBill(50_000, "even", null, []), { mine: 50_000, friends: [] });
+});
+
+const state = (o: Partial<SplitState>): SplitState => ({ mode: "even", included: true, mine: "", friends: [], ...o });
+
+test("the split form: only named people count, and it says what's missing", () => {
+  const even = resolveSplit(state({ friends: [{ name: "Budi", value: "" }, { name: " ", value: "" }] }), 100_000, 100_000);
+  assert.deepEqual([even.shares, even.mine, even.problem], [[{ name: "Budi", amount: 50_000 }], 50_000, null]);
+
+  const all = resolveSplit(state({ included: false, friends: [{ name: "Budi", value: "" }] }), 72_000, 72_000);
+  assert.deepEqual([all.mine, all.shares[0].amount], [0, 72_000]);
+
+  const order = resolveSplit(state({ mode: "order", mine: "80000", friends: [{ name: "Budi", value: "70000" }, { name: "Sari", value: "60000" }] }), 231_000, 231_000);
+  assert.deepEqual([order.mine, order.shares.map((s) => s.amount), Math.round(order.extraPct!)], [88_000, [77_000, 66_000], 10]);
+
+  assert.match(resolveSplit(state({ mode: "order", mine: "80000", friends: [{ name: "Budi", value: "" }] }), 100_000, 100_000).problem!, /what Budi ordered/);
+  assert.match(resolveSplit(state({ mode: "exact", friends: [{ name: "", value: "5000" }] }), 100_000, 100_000).problem!, /name/);
+  assert.match(resolveSplit(state({ mode: "exact", friends: [{ name: "Budi", value: "" }] }), 100_000, 100_000).problem!, /how much Budi/);
+  assert.match(resolveSplit(state({ mode: "exact", friends: [{ name: "Budi", value: "120000" }] }), 100_000, 100_000).problem!, /more than the bill/);
+  assert.match(resolveSplit(state({ friends: [{ name: "Budi", value: "" }, { name: "budi ", value: "" }] }), 100_000, 100_000).problem!, /twice/);
+});
+
+test("the split form: nobody added means nothing to split", () => {
+  const none = resolveSplit(state({}), 100_000, 100_000);
+  assert.deepEqual([none.shares, none.mine, none.problem], [[], 100_000, null]);
+  // before the amount is typed there's nothing to complain about yet
+  assert.equal(resolveSplit(state({ friends: [{ name: "Budi", value: "" }] }), 0, 0).problem, null);
+});
+
+test("names are merged whatever the case, blanks skipped, bad rows explained", () => {
+  assert.deepEqual(parseShares(["Budi", " budi ", ""], ["1000", "500", ""]), [{ name: "Budi", amount: 1500 }]);
+  assert.match(parseShares([""], ["1000"]) as string, /name/);
+  assert.match(parseShares(["Budi"], ["0"]) as string, /how much Budi/);
+});
+
+test("friends can't owe more than what the account paid (points are yours)", () => {
+  assert.deepEqual(splitBill(100_000, 10_000, [{ name: "Budi", amount: 60_000 }]), { mine: 40_000, others: 60_000, cashPart: 90_000, mineFromCash: 30_000 });
+  assert.match(splitBill(100_000, 50_000, [{ name: "Budi", amount: 60_000 }]) as string, /points part is yours/);
+  assert.match(splitBill(100_000, 0, [{ name: "Budi", amount: 100_001 }]) as string, /more than the bill/);
+});
+
+test("settling up: keep the difference, let it go, or count extra as income", () => {
+  assert.deepEqual(planSettle(200_000, 195_000, "keep"), { received: 195_000, diff: 5_000, letGo: 0, extraIncome: 0, remaining: 5_000 });
+  assert.equal((planSettle(200_000, 195_000, "close") as { letGo: number }).letGo, 5_000);
+  assert.equal((planSettle(72_000, 72_500, "close") as { extraIncome: number }).extraIncome, 500);
+  assert.equal((planSettle(72_000, 72_500, "keep") as { remaining: number }).remaining, -500);
+  assert.equal((planSettle(50_000, 0, "close") as { letGo: number }).letGo, 50_000); // never paid: write it off
+  assert.equal(typeof planSettle(50_000, 0, "keep"), "string");
+});
+
+// ---- who owes what ----
+let id = 0;
+const row = (o: Partial<Entry>): Entry => ({
+  id: ++id, item: "x", entry_date: "2026-01-01", category_id: 8, amount: 0, note: "", payment_method: null, category_name: "Transfer", category_color: null,
+  is_income: false, kind: "transfer", account_id: 99, account_name: "Owed to me", link_id: null, counterparty: null, reimbursable: false, reimbursed_by: null,
+  budget_date: null, running_balance: 0, month: (o.entry_date ?? "2026-01-01").slice(0, 7), ...o,
+});
+const bill = (link: string, item: string, date: string, who: string, share: number): Entry[] => [
+  row({ link_id: link, item, entry_date: date, kind: "normal", category_id: 2, account_id: 1, amount: -10_000 }),
+  row({ link_id: link, item: `Paid for ${who} · ${item}`, entry_date: date, account_id: 1, amount: -share, counterparty: who }),
+  row({ link_id: link, item: `Paid for ${who} · ${item}`, entry_date: date, amount: share, counterparty: who }),
+];
+
+test("a person's open bills start again after they've settled", () => {
+  const entries = [
+    ...bill("a", "Lunch", "2026-01-02", "Budi", 40_000),
+    row({ entry_date: "2026-01-03", amount: -40_000, counterparty: "budi", item: "Settle up · Budi → Bank" }),
+    ...bill("b", "Dinner", "2026-01-05", "Budi", 60_000),
+    row({ entry_date: "2026-01-06", amount: -10_000, counterparty: "Budi", item: "Settle up · Budi → Bank" }),
+    ...bill("c", "Coffee", "2026-01-07", "Sari", 25_000),
+  ];
+  const [budi, sari] = owedByPerson(entries, [99]);
+  assert.equal(budi.balance, 50_000);
+  assert.equal(budi.lastCategoryId, 2);
+  assert.deepEqual(budi.lines.map((l) => [l.label, l.amount]), [["Dinner", 60_000], ["Paid back", -10_000]]);
+  assert.deepEqual(sari.lines.map((l) => [l.label, l.amount]), [["Coffee", 25_000]]);
+});
+
+test("paid too much: they have a credit, and the next bill uses it", () => {
+  const entries = [
+    ...bill("a", "Lunch", "2026-01-02", "Budi", 40_000),
+    row({ entry_date: "2026-01-03", amount: -45_000, counterparty: "Budi" }),
+    ...bill("b", "Dinner", "2026-01-05", "Budi", 60_000),
+  ];
+  const [budi] = owedByPerson(entries, [99]);
+  assert.equal(budi.balance, 55_000);
+  assert.deepEqual(budi.lines.map((l) => l.amount), [-5_000, 60_000]);
+});
+
+const fmt = (n: number) => `Rp ${n.toLocaleString("id-ID")}`;
+const day = (d: string) => d;
+
+test("messages list who pays what, ready to paste", () => {
+  assert.equal(
+    billMessage({ item: "Dinner", date: "2026-01-05", gross: 231_000, shares: [{ name: "Budi", amount: 77_000 }, { name: "Sari", amount: 66_000 }], payTo: "Bank A 123", fmt, day }),
+    "Split bill · Dinner (2026-01-05)\nTotal: Rp 231.000\n\nBudi: Rp 77.000\nSari: Rp 66.000\n\nTransfer: Bank A 123",
+  );
+  assert.equal(
+    reminderMessage({ name: "Budi", balance: 50_000, lines: [{ date: "2026-01-05", label: "Dinner", amount: 60_000 }, { date: "2026-01-06", label: "Paid back", amount: -10_000 }], payTo: "", fmt, day }),
+    "Budi: Rp 50.000\n\n• Dinner (2026-01-05): Rp 60.000\n• Paid back (2026-01-06): -Rp 10.000",
+  );
+});

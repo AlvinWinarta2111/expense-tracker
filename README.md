@@ -5,9 +5,11 @@ This is the Next.js version of the Streamlit expense tracker, styled after the T
 | Streamlit | This app |
 |---|---|
 | Login with `[users]` in `secrets.toml` | Login with `APP_USERS` env var, signed httpOnly cookie |
-| Home tab | **Overview**: balance, this month vs last month, 6-month chart, category split, recent entries |
+| Home tab | **Overview**: what's left to spend, spending pace, budgets per category, money on its way back, recent entries |
 | Analytics tab | **Analytics**: month picker, category bars, trend line, filterable table with edit and multi-delete |
 | Add expense tab | **Add entry**: same fields, including Card/Cash for the `jpy` account, plus account, cashback and points |
+| (new) | **Entries**: everything by day, with search across all months and a download |
+| (new) | **Owed to me**: split bills with friends, dinas expenses the office pays back |
 | (new) | **Accounts**: balance per bank, e-wallet, cash, points wallet and credit card/PayLater; transfers between them |
 | GitHub Actions keep-alive | Daily Vercel cron at `/api/keep-alive` that pings Supabase |
 
@@ -46,6 +48,48 @@ After checking the app works, run `003_lock_down_public_key.sql`. That removes a
 - **Transfer fee**: optional fee on a transfer, counted as spending from the source account and deleted together with the transfer.
 - **Login lockout**: 5 wrong passwords from the same network, or 20 from anywhere, locks that user for 15 minutes.
 - **Install on phone**: Chrome menu → Install app, or Safari Share → Add to Home Screen. Long-press the icon for "Add entry".
+
+## Split bills, dinas and savings (update 5)
+
+Run `supabase/migrations/005_split_dinas_savings.sql` once, **before** deploying this version. It only adds things: two account kinds (`savings` and the hidden `receivable`), four optional columns on `entries`, and one database function (`ems_apply`) that makes multi-row changes all-or-nothing. The previous app version keeps working on the updated database.
+
+**Split with friends** (on the entry form, or type `dinner 231k split budi sari` in quick add)
+
+| You do | Rows saved |
+|---|---|
+| Bill Rp 300.000 from your bank, Budi's part Rp 200.000 | Bank −100.000 (your category) · Bank −200.000 → Owed to me +200.000 (Transfer, counterparty Budi), all linked |
+| Budi sends Rp 195.000 (**Owed to me → They paid**) | Owed to me −195.000 → Bank +195.000 (Transfer) |
+| …and you let the Rp 5.000 go | Owed to me −5.000 in a spending category (it becomes your spending) |
+| Sari owed Rp 72.000 but sent Rp 72.500 | Owed to me −72.500 → Bank +72.500 · Owed to me +500 (Income), or keep the 500 as "you owe Sari" |
+
+- Only your part counts as spending and against budgets. Friends' parts sit in the hidden **Owed to me** account until they pay.
+- Three ways to split: evenly, by order (type menu prices; tax, service, delivery and discounts are spread in proportion) or exact amounts. Parts always add up to exactly the bill.
+- An existing bill can be split afterwards, and a split can be changed later: open the entry and edit it.
+- The WhatsApp message is made on your device. Where friends should send the money is remembered on that device only, not in the database.
+
+**Dinas: the office pays you back**
+
+| You do | What happens |
+|---|---|
+| Tick **The office pays this back** on an expense | It counts in the budget like any other, and shows as awaiting on Home and Owed to me |
+| **Owed to me → Office paid**, enter the one total they sent | The ticked expenses go back into their own category and month. What's left over is your allowance: Income, or a category you pick |
+
+- The money is dated when it arrived, so account balances stay true, but it counts toward the month of the trip (`entries.budget_date`). A payout in January gives December its budget back.
+- Paid less than ticked: the oldest expenses are covered first and the difference stays as your spending. Untick what they still have to pay.
+- An expense that was paid back can't be deleted, and its amount, date and category can't change, until you undo the payout (Owed to me → Paid back).
+
+**Savings accounts**: set an account's type to *Savings* (Accounts → pencil) and Home shows it apart from money that's ready to spend.
+
+## Quick add, entries and backup
+
+- **Quick add** (Home and New entry): `maksi 35k gopay`, `taxi 180rb dinas`, `lunch 50k kemarin`, `+ bonus 500k`. It knows your account names, and brings back the category and account you used last time for the same item. You always see what it understood before saving. Plain rules, no AI: `src/lib/quickadd.ts`.
+- `/add?q=maksi 35k gopay` opens the form filled in, e.g. for a shortcut on your phone's home screen.
+- **Entries**: grouped by day, tap to edit, repeat or delete. Search looks through every month (item, note, friend, account, amount).
+- **Download**: *Spreadsheet* is a CSV of all your entries, *Full backup* a JSON with accounts, budgets and recurring rules too.
+
+## Tests
+
+`npm test` runs the money rules (splits, payouts, budgets, monthly totals, quick add) with Node's built-in runner. No extra packages; needs Node 22.18 or newer. Run it before changing anything in `src/lib`.
 
 ## Deploy to Vercel
 

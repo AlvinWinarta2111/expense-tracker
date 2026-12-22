@@ -20,7 +20,8 @@ export default function manifest(): MetadataRoute.Manifest {
     ],
     shortcuts: [
       { name: "Add entry", short_name: "Add", url: "/add", icons: [{ src: "/icon-192.png", sizes: "192x192" }] },
-      { name: "Accounts", url: "/accounts" },
+      { name: "Owed to me", url: "/owed" },
+      { name: "Entries", url: "/entries" },
     ],
   };
 }

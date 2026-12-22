@@ -2,7 +2,7 @@
 
 import { useActionState, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeftRight, Banknote, Coins, CreditCard, Landmark, Pencil, Plus, Scale, Smartphone, Archive, HelpCircle } from "lucide-react";
+import { ArrowLeftRight, Banknote, Coins, CreditCard, HandCoins, Landmark, Pencil, PiggyBank, Plus, Scale, Smartphone, Archive, HelpCircle } from "lucide-react";
 import { adjustBalanceAction, createAccountAction, transferAction, updateAccountAction } from "@/app/actions";
 import { AccountSelect } from "@/components/EntryForm";
 import { ErrorLine, Shell, useDone } from "@/components/Modal";
@@ -12,14 +12,24 @@ import type { Account, AccountKind, Category } from "@/lib/types";
 
 const KIND_ICON: Record<AccountKind, React.ComponentType<{ size?: number }>> = {
   bank: Landmark,
+  savings: PiggyBank,
   ewallet: Smartphone,
   cash: Banknote,
   points: Coins,
   credit: CreditCard,
+  receivable: HandCoins,
 };
 
 type Transfer = { id: number; item: string; date: string; amount: number; note: string | null };
-type Props = { user: string; rows: AccountBalance[]; unassigned: AccountBalance; today: string; monthName: string; transfers: Transfer[]; feeCategories: Category[] };
+type Props = {
+  user: string;
+  rows: AccountBalance[];
+  unassigned: AccountBalance;
+  today: string;
+  monthName: string;
+  transfers: Transfer[];
+  feeCategories: Category[];
+};
 
 type Modal =
   | { type: "new" }

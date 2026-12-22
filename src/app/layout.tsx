@@ -9,7 +9,8 @@ export const metadata: Metadata = {
   formatDetection: { telephone: false },
 };
 
-export const viewport: Viewport = { themeColor: "#48151f" };
+// viewportFit "cover" lets the header and bottom bar sit right on a phone with a notch.
+export const viewport: Viewport = { themeColor: "#48151f", width: "device-width", initialScale: 1, viewportFit: "cover" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

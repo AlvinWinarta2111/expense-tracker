@@ -1,6 +1,9 @@
-import { Coins, PiggyBank, TrendingDown, Wallet } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight, Coins, PiggyBank, TrendingDown, Wallet } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { getAccounts, getCategories, getEntries, todayISO } from "@/lib/data";
+import { payoutLinks } from "@/lib/activity";
+import { formContext } from "@/lib/context";
 import { catchUpRecurring } from "@/lib/plan";
 import { formatCurrency, monthLabel } from "@/lib/format";
 import { allMonths, monthStats, monthlyTrend, spendingByCategory } from "@/lib/stats";
@@ -31,7 +34,7 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pr
   const months = allMonths(entries);
   const month = requested && months.includes(requested) ? requested : months[0];
   const stats = monthStats(entries, month);
-  const cats = spendingByCategory(entries, month);
+  const cats = spendingByCategory(entries, month).filter((c) => c.total > 0); // a category that got more back than it spent has no bar
   const trend = monthlyTrend(entries);
   const monthEntries = entries.filter((e) => e.month === month);
 
@@ -73,7 +76,8 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pr
         </section>
       </div>
 
-      <EntriesTable key={month} user={user} month={month} entries={monthEntries} categories={categories} accounts={accounts} today={todayISO()} />
+      <Link className="secondary-button phone-only" href={`/entries?month=${month}`}>See the entries of {monthLabel(month)} <ArrowRight size={14} /></Link>
+      <EntriesTable key={month} user={user} month={month} entries={monthEntries} categories={categories} accounts={accounts} today={todayISO()} people={formContext(entries, accounts.accounts).people} payouts={[...payoutLinks(entries)]} />
     </>
   );
 }

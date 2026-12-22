@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { cache } from "react";
 import { getSystemCategories, supabase, todayISO } from "./data";
+import { dueDay } from "./month";
 
 function unavailable(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
@@ -76,16 +77,6 @@ export async function updateRecurring(userId: string, id: number, patch: Partial
 export async function deleteRecurring(userId: string, id: number) {
   const { error } = await supabase().from("recurring").delete().eq("id", id).eq("user_id", userId);
   if (error) throw new Error(error.message);
-}
-
-function daysInMonth(month: string): number {
-  const [y, m] = month.split("-").map(Number);
-  return new Date(Date.UTC(y, m, 0)).getUTCDate();
-}
-
-/** The day this rule fires in a given month (31 becomes 30/28 in shorter months). */
-export function dueDay(rule: Pick<Recurring, "day_of_month">, month: string): number {
-  return Math.min(rule.day_of_month, daysInMonth(month));
 }
 
 /** Current hour (0-23) in the app's timezone. */

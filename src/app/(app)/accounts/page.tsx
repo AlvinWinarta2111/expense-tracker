@@ -47,13 +47,16 @@ export default async function AccountsPage() {
 
   const today = todayISO();
   const month = today.slice(0, 7);
-  const { rows, unassigned } = accountBalances(data.entries, data.accounts.accounts, month);
+  const { rows: allRows, unassigned } = accountBalances(data.entries, data.accounts.accounts, month);
+  // "Owed to me" has its own page (per person, with Settle up) instead of an account card.
+  const rows = allRows.filter((r) => r.account?.kind !== "receivable");
+  const owedTotal = allRows.filter((r) => r.account?.kind === "receivable").reduce((s, r) => s + r.balance, 0);
   const total = data.entries.reduce((s, e) => s + e.amount, 0);
   const pointsTotal = rows.filter((r) => r.account?.kind === "points").reduce((s, r) => s + r.balance, 0);
   const { cashback } = monthStats(data.entries, month);
 
   const transfers = data.entries
-    .filter((e) => e.kind === "transfer" && e.amount > 0)
+    .filter((e) => e.kind === "transfer" && e.amount > 0 && !e.counterparty)
     .slice(-8)
     .reverse()
     .map((e) => ({ id: e.id, item: e.item, date: e.entry_date, amount: e.amount, note: e.note }));
@@ -68,6 +71,7 @@ export default async function AccountsPage() {
           <p>
             {rows.length} account{rows.length === 1 ? "" : "s"}
             {Math.abs(unassigned.balance) > 0.004 ? ` · ${formatCurrency(unassigned.balance, user)} not yet assigned to an account` : ""}
+            {Math.abs(owedTotal) > 0.004 ? ` · includes ${formatCurrency(owedTotal, user)} owed to you` : ""}
           </p>
         </div>
         <div className="hero-stat">
@@ -77,7 +81,15 @@ export default async function AccountsPage() {
         </div>
       </section>
 
-      <AccountsPanel user={user} rows={rows} unassigned={unassigned} today={today} monthName={monthLabel(month)} transfers={transfers} feeCategories={data.feeCategories} />
+      <AccountsPanel
+        user={user}
+        rows={rows}
+        unassigned={unassigned}
+        today={today}
+        monthName={monthLabel(month)}
+        transfers={transfers}
+        feeCategories={data.feeCategories}
+      />
     </>
   );
 }

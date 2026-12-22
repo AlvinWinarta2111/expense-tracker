@@ -1,72 +1,66 @@
 "use client";
 
-import { useState } from "react";
-import { CheckCircle2, Wallet } from "lucide-react";
+import { useRef, useState } from "react";
 import { addEntryAction, type SavedSummary } from "@/app/actions";
-import { EntryForm, type BudgetInfo } from "@/components/EntryForm";
-import { MetricCard } from "@/components/ui";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { EntryForm, type BudgetInfo, type Draft } from "@/components/EntryForm";
+import { QuickAdd } from "@/components/QuickAdd";
+import { SavedCard } from "@/components/SavedCard";
+import type { FormContext } from "@/lib/context";
 import type { AccountsState, Category } from "@/lib/types";
 
-type Props = { user: string; categories: Category[]; accounts: AccountsState; today: string; balanceLabel: string; budgetInfo: BudgetInfo; balances: Record<number, number> };
+type Props = {
+  user: string;
+  categories: Category[];
+  accounts: AccountsState;
+  today: string;
+  budgetInfo: BudgetInfo;
+  balances: Record<number, number>;
+  context: FormContext;
+  draft?: Draft; // from quick add on Home, or "log again"
+};
 
-export function AddEntryPanel({ user, categories, accounts, today, balanceLabel, budgetInfo, balances }: Props) {
+export function AddEntryPanel({ user, categories, accounts, today, budgetInfo, balances, context, draft: first }: Props) {
   const [saved, setSaved] = useState<SavedSummary | null>(null);
+  const [draft, setDraft] = useState<{ n: number; d?: Draft }>({ n: 0, d: first });
+  const formRef = useRef<HTMLElement>(null);
 
   return (
     <>
-      <div className="metric-strip" style={{ gridTemplateColumns: "minmax(0, 360px)" }}>
-        <MetricCard tone="green" icon={<Wallet size={16} />} label="Current balance" value={balanceLabel} />
+      <div className="add-column">
+        {!first && (
+          <QuickAdd
+            user={user}
+            categories={categories}
+            accounts={accounts}
+            today={today}
+            context={context}
+            onMore={(d) => {
+              setDraft((x) => ({ n: x.n + 1, d }));
+              formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
+          />
+        )}
+        <section className="panel form-card" ref={formRef}>
+          <div className="panel-body">
+            <EntryForm
+              key={draft.n}
+              user={user}
+              categories={categories}
+              accounts={accounts}
+              today={today}
+              action={addEntryAction}
+              budgetInfo={budgetInfo}
+              balances={balances}
+              people={context.people}
+              memory={context.memory}
+              defaultAccountId={context.defaultAccountId}
+              draft={draft.d}
+              onDone={(r) => setSaved(r.saved ?? null)}
+            />
+          </div>
+        </section>
       </div>
-
-      <section className="panel form-card">
-        <div className="panel-heading">
-          <div>
-            <div className="section-kicker">Entry details</div>
-            <h2>New entry</h2>
-          </div>
-        </div>
-        <div className="panel-body">
-          <EntryForm user={user} categories={categories} accounts={accounts} today={today} action={addEntryAction} budgetInfo={budgetInfo} balances={balances} onDone={(r) => setSaved(r.saved ?? null)} />
-        </div>
-      </section>
-
-      {saved && (
-        <div className="overlay" onClick={() => setSaved(null)}>
-          <div className="composer-card saved-card" style={{ width: "min(420px, 100%)" }} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <div className="success-icon"><CheckCircle2 size={22} /></div>
-            <div className="section-kicker">Entry saved</div>
-            <h3>{saved.item}</h3>
-            <p>
-              {saved.category} · {formatDate(saved.date)}
-              {saved.payment_method ? ` · ${saved.payment_method}` : ""}
-            </p>
-            <div className={`amount big ${saved.amount > 0 ? "pos" : "neg"}`} style={{ margin: "14px 0 14px" }}>
-              {saved.amount > 0 ? "+" : "−"}
-              {formatCurrency(Math.abs(saved.amount), user)}
-            </div>
-            {(saved.account || saved.points > 0 || saved.cashback > 0) && (
-              <div className="split-summary" style={{ textAlign: "left", marginBottom: 18 }}>
-                {saved.topup > 0 && (
-                  <div className="move">
-                    <span>Top up {saved.topupAccount} → {saved.account}</span>
-                    <b>{formatCurrency(saved.topup, user)}</b>
-                  </div>
-                )}
-                {Math.abs(saved.amount) - saved.points > 0 && saved.account && (
-                  <div>
-                    <span>{saved.amount > 0 ? "Into" : "From"} {saved.account}</span>
-                    <b>{saved.amount > 0 ? "+" : "−"}{formatCurrency(Math.abs(saved.amount) - saved.points, user)}</b>
-                  </div>
-                )}
-                {saved.points > 0 && <div><span>From {saved.pointsAccount}</span><b>−{formatCurrency(saved.points, user)}</b></div>}
-                {saved.cashback > 0 && <div className="in"><span>Cashback into {saved.cashbackAccount}</span><b>+{formatCurrency(saved.cashback, user)}</b></div>}
-              </div>
-            )}
-            <button className="primary-button full" onClick={() => setSaved(null)} autoFocus>Done</button>
-          </div>
-        </div>
-      )}
+      {saved && <SavedCard user={user} saved={saved} onClose={() => setSaved(null)} />}
     </>
   );
 }

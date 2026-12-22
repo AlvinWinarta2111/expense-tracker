@@ -10,7 +10,7 @@ export type Category = {
   kind?: CategoryKind; // missing before the accounts migration
 };
 
-export type AccountKind = "bank" | "ewallet" | "cash" | "points" | "credit";
+export type AccountKind = "bank" | "savings" | "ewallet" | "cash" | "points" | "credit" | "receivable"; // receivable = the hidden "Owed to me" account
 
 export type Account = {
   id: number;
@@ -39,6 +39,10 @@ export type Entry = {
   account_id: number | null;
   account_name: string | null;
   link_id: string | null;
+  counterparty: string | null; // the friend this entry is with (paid for them / they paid you back)
+  reimbursable: boolean; // dinas: the office pays this back
+  reimbursed_by: string | null; // link_id of the payout that paid it back
+  budget_date: string | null; // the date it counts toward for income/spending/budgets; null = entry_date
   running_balance: number;
-  month: string; // YYYY-MM
+  month: string; // YYYY-MM it counts toward (budget_date ?? entry_date)
 };

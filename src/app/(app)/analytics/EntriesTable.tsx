@@ -5,12 +5,13 @@ import { useRouter } from "next/navigation";
 import { AlertCircle, Pencil, Search, Trash2, X } from "lucide-react";
 import { deleteEntriesAction, updateEntryAction } from "@/app/actions";
 import { EntryForm } from "@/components/EntryForm";
+import { splitBills } from "@/lib/activity";
 import { categoryColor, formatCurrency, formatDate, monthLabel } from "@/lib/format";
 import type { AccountsState, Category, Entry } from "@/lib/types";
 
-type Props = { user: string; month: string; entries: Entry[]; categories: Category[]; accounts: AccountsState; today: string };
+type Props = { user: string; month: string; entries: Entry[]; categories: Category[]; accounts: AccountsState; today: string; people: string[]; payouts: string[] };
 
-export function EntriesTable({ user, month, entries, categories, accounts, today }: Props) {
+export function EntriesTable({ user, month, entries, categories, accounts, today, people, payouts }: Props) {
   const isJpy = user === "jpy";
   const showAcc = accounts.ready;
   const router = useRouter();
@@ -48,7 +49,9 @@ export function EntriesTable({ user, month, entries, categories, accounts, today
   const selectedIds = new Set(visibleSelected.map((e) => e.id));
   const selectedLinks = new Set(visibleSelected.map((e) => e.link_id).filter(Boolean));
   const linkedExtra = entries.filter((e) => !selectedIds.has(e.id) && e.link_id && selectedLinks.has(e.link_id));
-  const editable = visibleSelected.length === 1 && visibleSelected[0].kind === "normal";
+  const split = useMemo(() => splitBills(entries), [entries]);
+  const only = visibleSelected.length === 1 ? visibleSelected[0] : null;
+  const editable = Boolean(only && only.kind === "normal" && !only.counterparty && !(only.link_id && payouts.includes(only.link_id)));
 
   function toggle(id: number) {
     setSelected((prev) => {
@@ -85,7 +88,7 @@ export function EntriesTable({ user, month, entries, categories, accounts, today
   }
 
   return (
-    <section className="panel">
+    <section className="panel wide-table">
       <div className="panel-heading">
         <div>
           <div className="section-kicker">{monthLabel(month)}</div>
@@ -169,8 +172,14 @@ export function EntriesTable({ user, month, entries, categories, accounts, today
                 <td onClick={(ev) => ev.stopPropagation()}>
                   <input type="checkbox" aria-label={`Select ${e.item}`} checked={selected.has(e.id)} onChange={() => toggle(e.id)} />
                 </td>
-                <td className="muted" style={{ whiteSpace: "nowrap" }}>{formatDate(e.entry_date)}</td>
-                <td style={{ fontWeight: 700 }}>{e.item}</td>
+                <td className="muted" style={{ whiteSpace: "nowrap" }}>
+                  {formatDate(e.entry_date)}
+                  {e.month !== e.entry_date.slice(0, 7) && <small style={{ display: "block" }}>counts in {monthLabel(e.month)}</small>}
+                </td>
+                <td style={{ fontWeight: 700 }}>
+                  {e.item}
+                  {e.reimbursable && <span className="tag" style={{ marginLeft: 7 }}>{e.reimbursed_by ? "Dinas · paid back" : "Dinas · awaiting"}</span>}
+                </td>
                 <td>
                   <span className={`chip kind-${e.kind}`}><i style={{ background: categoryColor(e.category_name, e.category_color) }} />{e.category_name}</span>
                 </td>
@@ -194,7 +203,7 @@ export function EntriesTable({ user, month, entries, categories, accounts, today
         <button
           className="secondary-button"
           disabled={!editable}
-          title={visibleSelected.length === 1 && !editable ? "Transfers and cashback can't be edited. Delete and add them again." : undefined}
+          title={only && !editable ? "Transfers, cashback and paybacks can't be edited. Delete and add them again." : undefined}
           onClick={() => setEditing(visibleSelected[0])}
         >
           <Pencil size={14} /> Edit selected
@@ -220,6 +229,9 @@ export function EntriesTable({ user, month, entries, categories, accounts, today
               accounts={accounts}
               today={today}
               entry={editing}
+              shares={split.shares.get(editing.id)}
+              splittable={!split.otherRows.has(editing.id)}
+              people={people}
               action={updateEntryAction}
               submitLabel="Save changes"
               onCancel={() => setEditing(null)}
@@ -245,7 +257,7 @@ export function EntriesTable({ user, month, entries, categories, accounts, today
             </div>
             <p className="dialog-copy">
               This removes them from Supabase permanently. It can&apos;t be undone.
-              {linkedExtra.length > 0 && " Linked rows (the other side of a transfer, cashback, or a points payment) go with them so your balances stay correct."}
+              {linkedExtra.length > 0 && " Linked rows (the other side of a transfer, cashback, a points payment, friends' parts of a bill) go with them so your balances stay correct."}
             </p>
             <ul className="dialog-list">
               {[...visibleSelected, ...linkedExtra].map((e) => (

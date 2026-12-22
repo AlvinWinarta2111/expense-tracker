@@ -9,10 +9,15 @@ import { clearFailures, lockedMinutes, loginCounters, recordFailure } from "@/li
 import { deleteRecurring, insertRecurring, runRecurring, saveBudgets, updateRecurring } from "@/lib/plan";
 import {
   accountBalance,
+  applyChanges,
   deleteEntries,
+  ensureReceivable,
+  receivableRows,
   getAccounts,
   getCategories,
+  getRows,
   getSystemCategories,
+  isPayout,
   insertAccount,
   insertEntries,
   todayISO,
@@ -21,11 +26,16 @@ import {
   updateEntry,
   type EntryRow,
 } from "@/lib/data";
+import { formatDate } from "@/lib/format";
+import { planPayout } from "@/lib/reimburse";
 import type { AccountKind, AccountsState } from "@/lib/types";
+import { cleanName, parseShares, personKey, planSettle, round2, splitBill, type Share } from "@/lib/split";
 
 export type SavedSummary = {
+  ids: number[]; // the rows just saved, so it can be undone
   item: string;
-  amount: number; // signed, full bill
+  amount: number; // signed: your part (full bill minus what others owe you)
+  gross: number; // full bill
   category: string;
   date: string;
   payment_method: string | null;
@@ -36,6 +46,8 @@ export type SavedSummary = {
   pointsAccount: string | null;
   topup: number; // moved into the paying account just before paying (a transfer, not spending)
   topupAccount: string | null;
+  others: Share[]; // split with friends: they owe you this
+  reimbursable: boolean; // dinas: the office pays this back
 };
 
 export type ActionResult = { ok: boolean; error?: string; saved?: SavedSummary; message?: string };
@@ -119,6 +131,28 @@ function refresh() {
   revalidatePath("/", "layout");
 }
 
+const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+
+/**
+ * Friends' shares of a bill: each one moves from the account that paid into the hidden "Owed to me" account.
+ * Returns an error message if that account can't be set up.
+ */
+async function shareRows(user: string, acc: AccountsState, shares: Share[], bill: { item: string; entry_date: string; note: string; account_id: number | null; link_id: string }): Promise<EntryRow[] | string> {
+  if (!shares.length) return [];
+  const { transfer } = await getSystemCategories();
+  if (!transfer) return "Transfer category is missing. Run the accounts migration first.";
+  let owedTo;
+  try {
+    owedTo = await ensureReceivable(user, acc);
+  } catch (e) {
+    return `Couldn't set up "Owed to me": ${(e as Error).message}. Run supabase/migrations/005_split_dinas_savings.sql first.`;
+  }
+  return shares.flatMap((s) => {
+    const t = { item: `Paid for ${s.name} · ${bill.item}`, entry_date: bill.entry_date, category_id: transfer.id, note: bill.note, payment_method: null, link_id: bill.link_id, counterparty: s.name };
+    return [{ ...t, amount: -s.amount, account_id: bill.account_id }, { ...t, amount: s.amount, account_id: owedTo.id }];
+  });
+}
+
 // ---------- entries ----------
 
 export async function addEntryAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
@@ -152,9 +186,17 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
     if (topupAccount === accountId) return fail("The top-up has to come from a different account than the one you paid from.");
   }
 
+  // Split bill: friends' shares go to "Owed to me" instead of your spending.
+  const shares = b.direction === "Expense" ? parseShares(form.getAll("share_name").map(String), form.getAll("share_amount").map(String)) : [];
+  if (typeof shares === "string") return fail(shares);
+  if (shares.length && !acc.ready) return fail("Splitting a bill needs accounts. Run the accounts migration first.");
+  const split = splitBill(b.gross, points, shares);
+  if (typeof split === "string") return fail(split);
+
   // Everything saved by one action shares a link_id, so deleting any of it deletes all of it.
-  const link = cashback || points || topup ? randomUUID() : undefined;
+  const link = cashback || points || topup || shares.length ? randomUUID() : undefined;
   const common = { entry_date: b.entry_date, link_id: link };
+  const reimbursable = b.direction === "Expense" && form.get("reimbursable") === "on" ? true : undefined;
   const rows: EntryRow[] = [];
 
   if (topup > 0) {
@@ -167,11 +209,15 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
   if (b.direction === "Income") {
     rows.push({ ...common, item: b.item, category_id: b.category_id, amount: b.gross, note: b.note, payment_method: b.pm, account_id: accountId });
   } else {
-    // The bill is stored at full price, split by what actually paid for it.
-    const cashPart = b.gross - points;
-    if (cashPart > 0) {
-      rows.push({ ...common, item: b.item, category_id: b.category_id, amount: -cashPart, note: b.note, payment_method: b.pm, account_id: accountId });
+    // The bill is stored at full price, split by what actually paid for it,
+    // minus your friends' shares (those go to "Owed to me" below). A split bill always keeps its own row,
+    // even when your part is 0, so it can still be found and edited.
+    if (split.mineFromCash > 0 || shares.length > 0) {
+      rows.push({ ...common, item: b.item, category_id: b.category_id, amount: -split.mineFromCash || 0, note: b.note, payment_method: b.pm, account_id: accountId, reimbursable });
     }
+    const theirs = await shareRows(user, acc, shares, { item: b.item, entry_date: b.entry_date, note: b.note, account_id: accountId ?? null, link_id: link ?? "" });
+    if (typeof theirs === "string") return fail(theirs);
+    rows.push(...theirs);
     if (points > 0) {
       rows.push({
         ...common,
@@ -181,6 +227,7 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
         note: [b.note, "paid with points"].filter(Boolean).join(" · "),
         payment_method: null,
         account_id: pointsAccount as number,
+        reimbursable,
       });
     }
     if (cashback > 0) {
@@ -190,8 +237,9 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
     }
   }
 
+  let ids: number[];
   try {
-    await insertEntries(user, rows);
+    ids = await insertEntries(user, rows);
   } catch (e) {
     return fail((e as Error).message);
   }
@@ -199,8 +247,10 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
   return {
     ok: true,
     saved: {
+      ids,
       item: b.item,
-      amount: b.direction === "Income" ? b.gross : -b.gross,
+      amount: b.direction === "Income" ? b.gross : -split.mine,
+      gross: b.gross,
       category: String(form.get("category_name") ?? ""),
       date: b.entry_date,
       payment_method: b.pm,
@@ -211,6 +261,8 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
       pointsAccount: accountName(acc, pointsAccount as number | null),
       topup,
       topupAccount: topup ? accountName(acc, topupAccount as number) : null,
+      others: shares,
+      reimbursable: Boolean(reimbursable),
     },
   };
 }
@@ -224,16 +276,53 @@ export async function updateEntryAction(_prev: ActionResult | null, form: FormDa
   const acc = await getAccounts(user);
   const accountId = pickAccount(form.get("account_id"), acc);
   if (accountId === "invalid") return fail("Pick a valid account.");
+  const shares = b.direction === "Expense" ? parseShares(form.getAll("share_name").map(String), form.getAll("share_amount").map(String)) : [];
+  if (typeof shares === "string") return fail(shares);
+  if (shares.length && !acc.ready) return fail("Splitting a bill needs accounts. Run the accounts migration first.");
+  const split = splitBill(b.gross, 0, shares);
+  if (typeof split === "string") return fail(split);
+
   try {
-    await updateEntry(user, id, {
+    const [row] = await getRows(user, { ids: [id] });
+    if (!row) return fail("This entry no longer exists. Reload the page.");
+    if (row.counterparty) return fail(`This came from settling up with ${row.counterparty}. Delete it and settle up again.`);
+    if (row.link_id && (await isPayout(user, row.link_id))) return fail("This is part of an office payout. Undo the payout to change it (Owed to me → Paid back).");
+    const amount = b.direction === "Income" ? b.gross : -split.mine || 0;
+    if (row.reimbursed_by && (amount !== row.amount || b.entry_date !== row.entry_date || b.category_id !== row.category_id)) {
+      return fail("The office already paid this back. Undo that payout first (Owed to me → Paid back), then change it.");
+    }
+    const changes: Omit<EntryRow, "link_id"> = {
       item: b.item,
       entry_date: b.entry_date,
       category_id: b.category_id,
-      amount: b.direction === "Income" ? b.gross : -b.gross,
+      amount,
       note: b.note,
       payment_method: b.pm,
       account_id: accountId,
-    });
+      // Only sent when it changes. An expense that was already paid back keeps its flag.
+      reimbursable: row.reimbursed_by || (form.get("reimbursable") === "on" && b.direction === "Expense") === row.reimbursable ? undefined : !row.reimbursable,
+    };
+
+    // Rows saved together with this one: friends' shares are written again, the others follow a changed date.
+    const linked = row.link_id ? (await getRows(user, { link: row.link_id })).filter((r) => r.id !== id) : [];
+    // Friends' shares belong to the bill's first spending row. On its other rows (a part paid with points) they're left alone.
+    const spending = new Set((await getCategories(true)).filter((c) => !c.is_income && (c.kind ?? "normal") === "normal").map((c) => c.id));
+    const main = Math.min(id, ...linked.filter((r) => !r.counterparty && spending.has(r.category_id)).map((r) => r.id)) === id;
+    const stored = linked.filter((r) => r.counterparty);
+    if (!main && stored.length && shares.length) return fail("Change the split on the main part of this bill, not on the part paid with points.");
+    const oldShares = main ? stored : [];
+    // The form says how many friends it was showing. If that's not what's stored, saving would drop someone's share.
+    if (oldShares.length !== 2 * Number(form.get("shares_shown") ?? 0)) return fail("This bill's split was changed in the meantime. Reload the page and try again.");
+    const others = linked.filter((r) => !oldShares.includes(r));
+    const follow = b.entry_date !== row.entry_date ? others.map((r) => ({ id: r.id, entry_date: b.entry_date })) : [];
+    if (!shares.length && !oldShares.length && !follow.length) {
+      await updateEntry(user, id, changes);
+    } else {
+      const link = row.link_id ?? randomUUID();
+      const theirs = await shareRows(user, acc, shares, { item: b.item, entry_date: b.entry_date, note: b.note, account_id: accountId ?? null, link_id: link });
+      if (typeof theirs === "string") return fail(theirs);
+      await applyChanges(user, { insert: theirs, update: [{ id, ...changes, link_id: link }, ...follow], remove: oldShares.map((r) => r.id) });
+    }
   } catch (e) {
     return fail((e as Error).message);
   }
@@ -256,7 +345,7 @@ export async function deleteEntriesAction(ids: number[]): Promise<ActionResult> 
 
 // ---------- accounts & transfers ----------
 
-const KINDS: AccountKind[] = ["bank", "ewallet", "cash", "points", "credit"];
+const KINDS: AccountKind[] = ["bank", "savings", "ewallet", "cash", "points", "credit"];
 
 async function transferRows(user: string, opts: { from: number | null; to: number | null; amount: number; date: string; item: string; note: string }): Promise<EntryRow[] | string> {
   const { transfer } = await getSystemCategories();
@@ -398,6 +487,131 @@ export async function adjustBalanceAction(_prev: ActionResult | null, form: Form
   }
   refresh();
   return { ok: true, message: `${account.name} adjusted` };
+}
+
+// ---------- friends: settle up ----------
+
+/**
+ * A friend paid you back. What you actually received moves from "Owed to me" into the account it landed in,
+ * so that account's balance stays exact. Any difference either stays on the person, or is closed:
+ * a shortfall becomes your spending, an overpayment becomes income.
+ */
+export async function settleUpAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const user = await requireUser();
+  const acc = await getAccounts(user);
+  if (!acc.ready) return fail("Run the accounts migration in Supabase first.");
+  const receivables = acc.accounts.filter((a) => a.kind === "receivable");
+  if (!receivables.length) return fail("Nobody owes you anything yet.");
+
+  const person = cleanName(String(form.get("person") ?? ""));
+  const received = money(form, "amount", true); // negative = you paid them back
+  const date = String(form.get("entry_date") ?? "");
+  const resolve = String(form.get("resolve") ?? "keep") === "close" ? "close" : "keep";
+  const note = String(form.get("note") ?? "").trim().slice(0, 200);
+  if (!person) return fail("Pick who paid you back.");
+  if (Number.isNaN(received)) return fail("Amount received must be a number.");
+  if (!isDate(date)) return fail("Pick a valid date.");
+
+  const into = pickAccount(form.get("account_id"), acc);
+  if (received !== 0 && (typeof into !== "number" || receivables.some((r) => r.id === into))) return fail("Pick the account the money went into.");
+
+  try {
+    // Recomputed here, not trusted from the form.
+    const key = personKey(person);
+    const owed = round2((await receivableRows(user, receivables.map((r) => r.id))).filter((r) => r.counterparty && personKey(r.counterparty) === key).reduce((s, r) => s + r.amount, 0));
+    const plan = planSettle(owed, received, resolve);
+    if (typeof plan === "string") return fail(plan);
+
+    const owedTo = receivables[0];
+    const categories = await getCategories();
+    const { transfer } = await getSystemCategories();
+    if (!transfer) return fail("Transfer category is missing. Run the accounts migration first.");
+    const link = randomUUID();
+    const common = { entry_date: date, link_id: link, counterparty: person, payment_method: null };
+    const rows: EntryRow[] = [];
+
+    if (plan.received !== 0) {
+      const route = plan.received > 0 ? `${person} → ${accountName(acc, into as number)}` : `${accountName(acc, into as number)} → ${person}`;
+      const t = { ...common, item: `Settle up · ${route}`, category_id: transfer.id, note };
+      rows.push({ ...t, amount: -plan.received, account_id: owedTo.id }, { ...t, amount: plan.received, account_id: into as number });
+    }
+    if (plan.letGo > 0) {
+      const cat = categories.find((c) => c.id === Number(form.get("category_id")) && !c.is_income && (c.kind ?? "normal") === "normal");
+      if (!cat) return fail("Pick a category for the part you're letting go.");
+      rows.push({ ...common, item: `Let go · ${person}`, category_id: cat.id, amount: -plan.letGo, note: note || `rest of what ${person} owed`, account_id: owedTo.id });
+    }
+    if (plan.extraIncome > 0) {
+      const cat = categories.find((c) => c.is_income && (c.kind ?? "normal") === "normal");
+      if (!cat) return fail("Add an income category first.");
+      rows.push({ ...common, item: `Extra from ${person}`, category_id: cat.id, amount: plan.extraIncome, note: note || `${person} paid more than owed`, account_id: owedTo.id });
+    }
+    await insertEntries(user, rows);
+
+    refresh();
+    const left = plan.remaining;
+    return {
+      ok: true,
+      message: Math.abs(left) < 0.005 ? `${person} is settled` : left > 0 ? `Saved · ${person} still owes the rest` : `Saved · you now owe ${person} the extra`,
+    };
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+}
+
+// ---------- dinas: the office pays you back ----------
+
+/**
+ * Records one office payout: a single total covering the ticked expenses plus your allowance.
+ * Each expense goes back into the category and month it came from, so that month's budget recovers, while the
+ * money itself is dated when it arrived, so account balances stay true. What's left over is the allowance.
+ */
+export async function recordPayoutAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const user = await requireUser();
+  const acc = await getAccounts(user);
+  if (!acc.ready) return fail("Run the accounts migration in Supabase first.");
+  const into = pickAccount(form.get("account_id"), acc);
+  if (typeof into !== "number" || acc.accounts.find((a) => a.id === into)?.kind === "receivable") return fail("Pick the account the money went into.");
+  const received = money(form, "amount");
+  const date = String(form.get("entry_date") ?? "");
+  const note = String(form.get("note") ?? "").trim().slice(0, 200);
+  if (!isDate(date)) return fail("Pick the date the money arrived.");
+
+  const ids = [...new Set(form.getAll("item").map(Number).filter(Number.isFinite))];
+  try {
+    // Amounts are read again here, not trusted from the form.
+    const items = ids.length ? (await getRows(user, { ids })).filter((r) => r.reimbursable && !r.reimbursed_by && r.amount < 0) : [];
+    if (items.length !== ids.length) return fail("Some of these expenses were changed or already paid back. Reload and try again.");
+    const plan = planPayout(items.map((r) => ({ id: r.id, item: r.item, amount: r.amount, category_id: r.category_id, date: r.budget_date ?? r.entry_date })), received);
+    if (typeof plan === "string") return fail(plan);
+
+    const categories = (await getCategories(true)).filter((c) => (c.kind ?? "normal") === "normal");
+    const nameOf = (id: number) => categories.find((c) => c.id === id)?.name ?? "expenses";
+    const payout = items.length ? randomUUID() : undefined; // ties the payout together, so undoing one part undoes all of it
+    const common = { entry_date: date, account_id: into, payment_method: null, link_id: payout };
+    const rows: EntryRow[] = plan.groups
+      .filter((g) => g.amount > 0)
+      .map((g) => ({
+        ...common,
+        item: `Paid back by office · ${nameOf(g.category_id)}`,
+        category_id: g.category_id,
+        amount: g.amount,
+        note: [note, g.items.map((i) => `${i.item} ${formatDate(i.date).replace(/ \d{4}$/, "")}`).join(", ")].filter(Boolean).join(" · ").slice(0, 500),
+        budget_date: g.lastDate,
+      }));
+    if (plan.extra > 0) {
+      const cat = categories.find((c) => c.id === Number(form.get("extra_category_id"))) ?? categories.find((c) => c.is_income);
+      if (!cat) return fail("Pick what the allowance counts as.");
+      // As income it counts when it arrives. In a spending category it lowers what the trip's month cost you.
+      const tripDate = plan.groups.at(-1)?.lastDate ?? null;
+      rows.push({ ...common, item: "Dinas allowance", category_id: cat.id, amount: plan.extra, note, budget_date: cat.is_income ? null : tripDate });
+    }
+    if (payout) await applyChanges(user, { insert: rows, update: items.map((r) => ({ id: r.id, reimbursed_by: payout, if_awaiting: true })) });
+    else await insertEntries(user, rows);
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  refresh();
+  return { ok: true, message: `Payout saved into ${accountName(acc, into)}` };
 }
 
 // ---------- plan: budgets & recurring ----------
