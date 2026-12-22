@@ -169,7 +169,11 @@ export function EntriesTable({ user, month, entries, categories, accounts, today
                 <td onClick={(ev) => ev.stopPropagation()}>
                   <input type="checkbox" aria-label={`Select ${e.item}`} checked={selected.has(e.id)} onChange={() => toggle(e.id)} />
                 </td>
-                <td className="muted" style={{ whiteSpace: "nowrap" }}>{formatDate(e.entry_date)}</td>
+                <td className="muted" style={{ whiteSpace: "nowrap" }}>
+                  {formatDate(e.entry_date)}
+                  {e.month !== e.entry_date.slice(0, 7) && <small style={{ display: "block" }}>counts in {monthLabel(e.month)}</small>}
+                  {e.reimbursable && <small style={{ display: "block" }}>{e.reimbursed_by ? "reimbursed" : "awaiting reimb."}</small>}
+                </td>
                 <td style={{ fontWeight: 700 }}>{e.item}</td>
                 <td>
                   <span className={`chip kind-${e.kind}`}><i style={{ background: categoryColor(e.category_name, e.category_color) }} />{e.category_name}</span>

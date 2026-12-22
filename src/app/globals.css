@@ -236,6 +236,15 @@ table.entries input[type="checkbox"] { accent-color: var(--green); width: 15px; 
 .budget-hint { margin-top: 14px; border-radius: 9px; padding: 10px 12px; font-size: 12px; line-height: 1.5; background: var(--green-soft); color: var(--green-dark); }
 .budget-hint.warn { background: #f6ead7; color: #6d4716; }
 .budget-hint.over { background: var(--maroon-soft); color: var(--maroon); }
+.check-field { display: flex; gap: 10px; align-items: flex-start; font-size: 12px; font-weight: 700; cursor: pointer; }
+.check-field input { accent-color: var(--green); width: 16px; height: 16px; margin-top: 1px; flex: 0 0 auto; }
+.check-field span { display: flex; flex-direction: column; gap: 3px; }
+.check-field small { color: var(--muted); font-weight: 400; font-size: 11px; }
+.reimb-list { list-style: none; margin: 0; padding: 0 22px; display: flex; flex-direction: column; gap: 8px; }
+.reimb-list li { display: flex; gap: 10px; align-items: center; font-size: 12px; }
+.reimb-list li .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.reimb-list li small { color: var(--muted); }
+.reimb-total { display: flex; justify-content: space-between; font-size: 12px; padding: 10px 12px; border-radius: 9px; background: var(--panel); border: 1px solid var(--line); margin-top: 12px; }
 .form-hint { color: var(--muted); font-size: 11px; line-height: 1.55; margin: 12px 0 0; }
 .form-hint a { color: var(--maroon); font-weight: 700; text-decoration: underline; }
 .form-hint.bad { color: var(--maroon); font-weight: 700; }

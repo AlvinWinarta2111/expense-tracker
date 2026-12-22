@@ -59,6 +59,9 @@ type RawEntry = {
   payment_method?: string | null;
   account_id?: number | null;
   link_id?: string | null;
+  reimbursable?: boolean | null;
+  reimbursed_by?: string | null;
+  budget_date?: string | null;
   categories: { name: string; is_income: boolean; color: string; kind?: CategoryKind } | null;
 };
 
@@ -105,8 +108,11 @@ export async function getEntries(userId: string, accounts: Account[] | Promise<A
       account_id: accountId,
       account_name: accountId !== null ? accountName.get(accountId) ?? "Archived account" : null,
       link_id: r.link_id ?? null,
+      reimbursable: Boolean(r.reimbursable),
+      reimbursed_by: r.reimbursed_by ?? null,
+      budget_date: r.budget_date ?? null,
       running_balance: running,
-      month: r.entry_date.slice(0, 7),
+      month: (r.budget_date ?? r.entry_date).slice(0, 7),
     };
   });
 }
@@ -120,12 +126,16 @@ export type EntryRow = {
   payment_method: string | null;
   account_id?: number | null; // only sent once the migration has run
   link_id?: string | null;
+  reimbursable?: boolean; // only sent once the reimbursements migration has run
+  budget_date?: string | null;
 };
 
 function stripUnset(row: EntryRow) {
   const out: Record<string, unknown> = { ...row };
   if (row.account_id === undefined) delete out.account_id;
   if (row.link_id === undefined) delete out.link_id;
+  if (row.reimbursable === undefined) delete out.reimbursable;
+  if (row.budget_date === undefined) delete out.budget_date;
   return out;
 }
 
@@ -154,7 +164,34 @@ export async function deleteEntries(userId: string, ids: number[]): Promise<numb
   q = links.length ? q.or(`id.in.(${ids.join(",")}),link_id.in.(${links.join(",")})`) : q.in("id", ids);
   const { error, count } = await q;
   if (error) throw new Error(error.message);
+  // Deleting a reimbursement payout puts its expenses back to "awaiting reimbursement".
+  if (links.length) {
+    const { error: e2 } = await supabase().from("entries").update({ reimbursed_by: null }).eq("user_id", userId).in("reimbursed_by", links);
+    if (e2 && !isMissingSchema(e2)) throw new Error(e2.message);
+  }
   return count ?? ids.length;
+}
+
+/** Marks reimbursable expenses as paid back by the payout with this link_id. Only touches still-pending rows. */
+export async function markReimbursed(userId: string, ids: number[], payout: string): Promise<number> {
+  const { data, error } = await supabase()
+    .from("entries")
+    .update({ reimbursed_by: payout })
+    .eq("user_id", userId)
+    .eq("reimbursable", true)
+    .is("reimbursed_by", null)
+    .in("id", ids)
+    .select("id");
+  if (error) throw new Error(error.message);
+  return data?.length ?? 0;
+}
+
+/** True once the reimbursements migration (005) has been run. */
+export async function reimbursementsReady(): Promise<boolean> {
+  const { error } = await supabase().from("entries").select("reimbursable, reimbursed_by, budget_date").limit(1);
+  if (isMissingSchema(error)) return false;
+  if (error) throw new Error(error.message);
+  return true;
 }
 
 export async function insertAccount(userId: string, name: string, kind: AccountKind, sortOrder: number): Promise<Account> {

@@ -15,12 +15,15 @@ import {
   getSystemCategories,
   insertAccount,
   insertEntries,
+  markReimbursed,
+  supabase,
   todayISO,
   unassignedBalance,
   updateAccount,
   updateEntry,
   type EntryRow,
 } from "@/lib/data";
+import { allowanceTotals, type AllowanceCounts } from "@/lib/reimburse";
 import type { AccountKind, AccountsState } from "@/lib/types";
 
 export type SavedSummary = {
@@ -155,6 +158,8 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
   // Everything saved by one action shares a link_id, so deleting any of it deletes all of it.
   const link = cashback || points || topup ? randomUUID() : undefined;
   const common = { entry_date: b.entry_date, link_id: link };
+  // Office pays it back (dinas): flag the expense rows so they show as awaiting reimbursement.
+  const reimbursable = b.direction === "Expense" && form.get("reimbursable") === "on" ? true : undefined;
   const rows: EntryRow[] = [];
 
   if (topup > 0) {
@@ -170,7 +175,7 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
     // The bill is stored at full price, split by what actually paid for it.
     const cashPart = b.gross - points;
     if (cashPart > 0) {
-      rows.push({ ...common, item: b.item, category_id: b.category_id, amount: -cashPart, note: b.note, payment_method: b.pm, account_id: accountId });
+      rows.push({ ...common, item: b.item, category_id: b.category_id, amount: -cashPart, note: b.note, payment_method: b.pm, account_id: accountId, reimbursable });
     }
     if (points > 0) {
       rows.push({
@@ -181,6 +186,7 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
         note: [b.note, "paid with points"].filter(Boolean).join(" · "),
         payment_method: null,
         account_id: pointsAccount as number,
+        reimbursable,
       });
     }
     if (cashback > 0) {
@@ -224,8 +230,12 @@ export async function updateEntryAction(_prev: ActionResult | null, form: FormDa
   const acc = await getAccounts(user);
   const accountId = pickAccount(form.get("account_id"), acc);
   if (accountId === "invalid") return fail("Pick a valid account.");
+  // Only sent when it's ticked or was ticked before, so editing works before the reimbursements migration.
+  const ticked = b.direction === "Expense" && form.get("reimbursable") === "on";
+  const reimbursable = ticked || form.get("was_reimbursable") === "1" ? ticked : undefined;
   try {
     await updateEntry(user, id, {
+      reimbursable,
       item: b.item,
       entry_date: b.entry_date,
       category_id: b.category_id,
@@ -495,4 +505,127 @@ export async function deleteRecurringAction(id: number): Promise<ActionResult> {
   }
   refresh();
   return { ok: true, message: "Recurring entry deleted (past entries are kept)" };
+}
+
+// ---------- reimbursements (dinas) ----------
+
+const count = (form: FormData, field: string) => {
+  const n = Number(String(form.get(field) ?? "").trim() || 0);
+  return Number.isInteger(n) && n >= 0 && n <= 366 ? n : NaN;
+};
+
+/**
+ * Records one office payout: pays back the ticked dinas expenses and the daily allowance.
+ * Each part goes back into the category it came from, dated when the money arrived (so balances are right)
+ * but counted toward the trip's month (budget_date), so that month's budget recovers.
+ */
+export async function recordReimbursementAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const user = await requireUser();
+  const acc = await getAccounts(user);
+  if (!acc.ready) return fail("Reimbursements need accounts.");
+  const accountId = pickAccount(form.get("account_id"), acc);
+  if (typeof accountId !== "number") return fail("Pick the account the money arrived in.");
+  const received = String(form.get("entry_date") ?? "");
+  const tripDate = String(form.get("trip_date") ?? "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(received)) return fail("Pick the date the money arrived.");
+  const note = String(form.get("note") ?? "").trim().slice(0, 200);
+
+  const counts: AllowanceCounts = { breakfast: count(form, "breakfast"), lunch: count(form, "lunch"), dinner: count(form, "dinner"), pocket: count(form, "pocket") };
+  if (Object.values(counts).some(Number.isNaN)) return fail("Allowance counts must be whole numbers.");
+  const allowance = allowanceTotals(counts);
+  if ((allowance.meals || allowance.pocket) && !/^\d{4}-\d{2}-\d{2}$/.test(tripDate)) return fail("Pick the trip's last day for the allowance.");
+
+  const ids = form.getAll("item").map(Number).filter(Number.isFinite);
+  type Pending = { id: number; item: string; amount: number; category_id: number; entry_date: string; budget_date: string | null };
+  let items: Pending[] = [];
+  if (ids.length) {
+    const { data, error } = await supabase()
+      .from("entries")
+      .select("id, item, amount, category_id, entry_date, budget_date")
+      .eq("user_id", user)
+      .eq("reimbursable", true)
+      .is("reimbursed_by", null)
+      .lt("amount", 0)
+      .in("id", ids);
+    if (error) return fail(error.message);
+    items = ((data ?? []) as (Omit<Pending, "amount"> & { amount: number | string })[]).map((r) => ({ ...r, amount: Number(r.amount) }));
+    if (items.length !== ids.length) return fail("Some of those items were already reimbursed or changed. Reload and try again.");
+  }
+
+  const categories = await getCategories(true);
+  const catById = new Map(categories.map((c) => [c.id, c]));
+  const mealCat = catById.get(Number(form.get("meal_category_id")));
+  const pocketCat = catById.get(Number(form.get("pocket_category_id")));
+  if (allowance.meals && (!mealCat || (mealCat.kind ?? "normal") !== "normal")) return fail("Pick a category for the meal allowance.");
+  if (allowance.pocket && (!pocketCat || (pocketCat.kind ?? "normal") !== "normal")) return fail("Pick a category for the pocket money.");
+
+  const payout = randomUUID();
+  const base = { entry_date: received, account_id: accountId, link_id: payout, payment_method: null };
+  const rows: EntryRow[] = [];
+
+  // One row per category and month, so each month's budget gets back exactly what it spent.
+  const groups = new Map<string, Pending[]>();
+  for (const it of items) {
+    const statDate = it.budget_date ?? it.entry_date;
+    const key = `${it.category_id}|${statDate.slice(0, 7)}`;
+    groups.set(key, [...(groups.get(key) ?? []), it]);
+  }
+  for (const group of groups.values()) {
+    const cat = catById.get(group[0].category_id);
+    const lastDate = group.map((g) => g.budget_date ?? g.entry_date).sort().at(-1)!;
+    const list = group.map((g) => `${g.item} ${g.entry_date.slice(8)}/${g.entry_date.slice(5, 7)}`).join(", ");
+    rows.push({
+      ...base,
+      item: `Reimbursement · ${cat?.name ?? "dinas"}`,
+      category_id: group[0].category_id,
+      amount: group.reduce((s, g) => s - g.amount, 0),
+      note: [note, list].filter(Boolean).join(" · ").slice(0, 500),
+      budget_date: lastDate,
+    });
+  }
+  const parts = (["breakfast", "lunch", "dinner"] as const).filter((k) => counts[k]).map((k) => `${counts[k]} ${k}`).join(", ");
+  if (allowance.meals) {
+    rows.push({ ...base, item: "Dinas allowance · meals", category_id: mealCat!.id, amount: allowance.meals, note: [note, parts].filter(Boolean).join(" · "), budget_date: tripDate });
+  }
+  if (allowance.pocket) {
+    rows.push({ ...base, item: "Dinas allowance · pocket money", category_id: pocketCat!.id, amount: allowance.pocket, note: [note, `${counts.pocket} day${counts.pocket === 1 ? "" : "s"}`].filter(Boolean).join(" · "), budget_date: tripDate });
+  }
+  if (!rows.length) return fail("Tick at least one expense or enter the allowance.");
+
+  const total = rows.reduce((s, r) => s + r.amount, 0);
+  const expected = money(form, "received_amount");
+  if (Number.isNaN(expected)) return fail("Amount received must be a number.");
+  if (expected && Math.abs(expected - total) > 0.5) {
+    return fail(
+      `You received ${expected.toLocaleString("id-ID")} but the ticked items and allowance add up to ${total.toLocaleString("id-ID")} ` +
+        `(${expected > total ? "+" : "−"}${Math.abs(expected - total).toLocaleString("id-ID")}). Fix the ticks or meal counts, or clear "Amount received" to save anyway.`,
+    );
+  }
+
+  try {
+    await insertEntries(user, rows);
+    if (items.length) {
+      const marked = await markReimbursed(user, items.map((i) => i.id), payout);
+      if (marked !== items.length) {
+        throw new Error("Some items were reimbursed at the same time. Nothing was saved, reload and try again.");
+      }
+    }
+  } catch (e) {
+    // Undo a half-saved payout (also un-marks any expenses it marked).
+    await rollbackPayout(user, payout);
+    return fail((e as Error).message);
+  }
+  refresh();
+  return { ok: true, message: `Recorded ${total.toLocaleString("id-ID")} from the office into ${accountName(acc, accountId)}` };
+}
+
+async function rollbackPayout(user: string, payout: string) {
+  try {
+    const { data } = await supabase().from("entries").select("id").eq("user_id", user).eq("link_id", payout);
+    const ids = (data ?? []).map((r: { id: number }) => r.id);
+    if (ids.length) await deleteEntries(user, ids);
+    else await supabase().from("entries").update({ reimbursed_by: null }).eq("user_id", user).eq("reimbursed_by", payout);
+  } catch (e) {
+    console.error("reimbursement rollback failed:", (e as Error).message);
+  }
 }

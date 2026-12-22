@@ -39,6 +39,9 @@ export type Entry = {
   account_id: number | null;
   account_name: string | null;
   link_id: string | null;
+  reimbursable: boolean; // office pays this back (dinas)
+  reimbursed_by: string | null; // payout link_id once paid back
+  budget_date: string | null; // date it counts toward for stats/budgets; null = entry_date
   running_balance: number;
-  month: string; // YYYY-MM
+  month: string; // YYYY-MM the entry counts toward for income/spending/budgets (budget_date ?? entry_date)
 };

@@ -217,6 +217,24 @@ export function EntryForm({ user, categories, accounts, today, action, entry, su
           Note (optional)
           <input name="note" defaultValue={entry?.note ?? ""} maxLength={500} />
         </label>
+        {direction === "Expense" && (
+          <label className="check-field span-2">
+            {entry?.reimbursed_by ? (
+              // Already paid back: keep the flag (disabled inputs aren't submitted).
+              <>
+                <input type="checkbox" checked disabled readOnly />
+                <input type="hidden" name="reimbursable" value="on" />
+              </>
+            ) : (
+              <input type="checkbox" name="reimbursable" defaultChecked={entry?.reimbursable ?? false} />
+            )}
+            <span>
+              Office reimburses this (dinas)
+              <small>{entry?.reimbursed_by ? "Already paid back." : "Counts toward the budget until the office pays it back, then that month's budget recovers."}</small>
+            </span>
+          </label>
+        )}
+        {entry?.reimbursable && <input type="hidden" name="was_reimbursable" value="1" />}
       </div>
 
       {budget && (

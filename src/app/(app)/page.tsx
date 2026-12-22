@@ -4,10 +4,11 @@ import { requireUser } from "@/lib/auth";
 import { getAccounts, getCategories, getEntries, todayISO } from "@/lib/data";
 import { catchUpRecurring, getBudgets } from "@/lib/plan";
 import { ACCOUNT_KIND_COLORS, categoryColor, formatCurrency, formatDate, monthLabel, shiftMonth } from "@/lib/format";
-import { accountBalances, budgetTone, monthStats, monthlyTrend, pctDelta, spendingByCategory } from "@/lib/stats";
-import type { AccountsState, Entry } from "@/lib/types";
+import { accountBalances, budgetTone, monthStats, monthlyTrend, pctDelta, pendingReimbursements, spendingByCategory } from "@/lib/stats";
+import type { AccountsState, Category, Entry } from "@/lib/types";
 import { DataError, EmptyState, MetricCard, PageHeader } from "@/components/ui";
 import { TrendChart } from "@/components/charts";
+import { ReimbursementPanel } from "@/components/ReimbursementPanel";
 
 export default async function OverviewPage() {
   const user = await requireUser();
@@ -28,6 +29,7 @@ export default async function OverviewPage() {
   let accounts: AccountsState;
   let budgetOf = new Map<number, number>();
   let categoryInfo = new Map<number, { name: string; color: string }>();
+  let categoryList: Category[] = [];
   try {
     await catchUpRecurring(user);
     const accountsP = getAccounts(user);
@@ -36,6 +38,7 @@ export default async function OverviewPage() {
     entries = ent;
     budgetOf = new Map(budgets.budgets.map((b) => [b.category_id, b.amount]));
     categoryInfo = new Map(categories.map((c) => [c.id, { name: c.name, color: c.color }]));
+    categoryList = categories;
   } catch (e) {
     return <>{header}<DataError message={(e as Error).message} /></>;
   }
@@ -60,6 +63,8 @@ export default async function OverviewPage() {
   const recent = entries.filter((e) => e.kind !== "transfer").reverse().slice(0, 6);
   const savingRate = cur.income ? (cur.saved / cur.income) * 100 : null;
   const balances = accounts.accounts.length ? accountBalances(entries, accounts.accounts, thisMonth) : null;
+  // Shown once you've flagged any expense as reimbursable (dinas).
+  const reimb = entries.some((e) => e.reimbursable) ? pendingReimbursements(entries) : null;
 
   return (
     <>
@@ -133,6 +138,9 @@ export default async function OverviewPage() {
                 )}
               </ul>
             </section>
+          )}
+          {reimb && accounts.ready && (
+            <ReimbursementPanel user={user} items={reimb.items} total={reimb.total} accounts={accounts.accounts} categories={categoryList} today={today} />
           )}
           <section className="panel">
             <div className="panel-heading">

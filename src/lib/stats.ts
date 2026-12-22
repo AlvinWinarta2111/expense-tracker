@@ -38,7 +38,9 @@ export function spendingByCategory(entries: Entry[], month: string): CategoryTot
     cur.total += e.amount;
     map.set(key, cur);
   }
-  const rows = [...map.entries()].map(([name, v]) => ({ name, category_id: v.category_id, total: Math.abs(v.total), color: v.color }));
+  // Spending is negative, so flip the sign. Refunds/reimbursements are positive and reduce it; a category
+  // that got back more than it spent this month shows 0 (Math.abs used to show that as spending).
+  const rows = [...map.entries()].map(([name, v]) => ({ name, category_id: v.category_id, total: Math.max(-v.total, 0), color: v.color }));
   const sum = rows.reduce((s, r) => s + r.total, 0);
   return rows
     .map((r) => ({ ...r, pct: sum ? Math.round((r.total / sum) * 1000) / 10 : 0 }))
@@ -81,7 +83,9 @@ export function accountBalances(entries: Entry[], accounts: Account[], month: st
     const row = e.account_id !== null ? byId.get(e.account_id)! : unassigned;
     row.balance += e.amount;
     row.count += 1;
-    if (e.month === month && !(e.link_id && allocations.has(e.link_id))) {
+    // Real date here, not e.month: a reimbursement counts toward the trip's month for budgets,
+    // but the money arrived in the account when it arrived.
+    if (e.entry_date.slice(0, 7) === month && !(e.link_id && allocations.has(e.link_id))) {
       if (e.amount >= 0) row.monthIn += e.amount;
       else row.monthOut -= e.amount;
     }
@@ -94,4 +98,10 @@ export function budgetTone(spent: number, budget: number): "ok" | "warn" | "over
   if (!budget) return "ok";
   const r = spent / budget;
   return r > 1 ? "over" : r >= 0.8 ? "warn" : "ok";
+}
+
+/** Expenses the office still owes you (dinas), oldest first. */
+export function pendingReimbursements(entries: Entry[]): { items: Entry[]; total: number } {
+  const items = entries.filter((e) => e.reimbursable && !e.reimbursed_by && e.amount < 0);
+  return { items, total: items.reduce((s, e) => s - e.amount, 0) };
 }
