@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildMemory, parseQuick, type QuickContext } from "./quickadd.ts";
+import { buildMemory, parseQuick, quickParts, type QuickContext } from "./quickadd.ts";
 import { entry } from "./testing.ts";
 import type { Account, Category } from "./types.ts";
 
@@ -138,4 +138,33 @@ test("unknown items guess a category by keyword, otherwise say they're not sure"
 test("nothing typed", () => {
   assert.equal(parseQuick("   ", ctx), null);
   assert.equal(q("35k").item, "");
+});
+
+const parts = (text: string, c: Partial<QuickContext> = {}) => quickParts(text, { ...ctx, ...c }).map((t) => q(t, c)).map((d) => [d.item, d.amount, d.date.slice(5)]);
+
+test("several entries in one go: a comma, a semicolon or a new line between them", () => {
+  const two = [["maksi", 16_000, "03-10"], ["Kopi", 20_000, "03-10"]];
+  for (const text of ["maksi 16rb, kopi 20rb", "maksi 16rb,kopi 20rb", "maksi 16.000; kopi 20.000", "maksi 16rb\nkopi 20rb\n", "maksi 16rb, kopi 20rb,", "16k maksi, 20k kopi"]) assert.deepEqual(parts(text), two, text);
+  assert.deepEqual(parts("ramen 980 card, gyudon 650", { wholeNumbersAreAmounts: true, payWords: true }), [["Ramen", 980, "03-10"], ["Gyudon", 650, "03-10"]]);
+});
+
+test("one entry stays one entry", () => {
+  for (const text of ["maksi 16rb", "gaji 1,2jt", "roti + kopi 12k", "nasi, ayam, teh 35k", "nasi 35k, sama ayam", "dinner 231k split budi, sari", "tiket 1,250,000", "x 35,000", "maksi", ",", "level 5, pedas 20rb"]) assert.equal(quickParts(text, ctx).length, 1, text);
+  assert.deepEqual(q(quickParts("dinner 231k split budi, sari", ctx)[0]).friends, ["Budi", "Sari"]);
+  assert.deepEqual(quickParts("  ", ctx), []);
+});
+
+test("words without an amount go with the entry they belong to", () => {
+  assert.deepEqual(parts("maksi 16rb, nasi, ayam 35rb"), [["maksi", 16_000, "03-10"], ["Nasi, ayam", 35_000, "03-10"]]);
+  assert.deepEqual(quickParts("dinner 231k split budi, sari, kopi 20rb", ctx), ["dinner 231k split budi, sari", "kopi 20rb"]);
+  assert.deepEqual(parts("maksi 16rb, kopi 20rb, enak"), [["maksi", 16_000, "03-10"], ["Kopi, enak", 20_000, "03-10"]]);
+});
+
+test("a day or an account said first counts for everything after it", () => {
+  assert.deepEqual(parts("kemarin: maksi 16rb, kopi 20rb"), [["maksi", 16_000, "03-09"], ["Kopi", 20_000, "03-09"]]);
+  assert.deepEqual(parts("5/3\nmaksi 16rb\nkopi 20rb kemarin"), [["maksi", 16_000, "03-05"], ["Kopi", 20_000, "03-09"]]);
+  const d = quickParts("kemarin gopay: maksi 16rb, kopi 20rb main bank", ctx).map((t) => q(t));
+  assert.deepEqual(d.map((x) => [x.account_id, x.date]), [[4, "2026-03-09"], [1, "2026-03-09"]]);
+  // a day at the end only belongs to the last one, like when you say it
+  assert.deepEqual(parts("maksi 16rb, kopi 20rb kemarin").map((x) => x[2]), ["03-10", "03-09"]);
 });

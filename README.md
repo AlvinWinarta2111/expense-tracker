@@ -110,6 +110,7 @@ Good to know:
 ## Quick add, entries and backup
 
 - **Quick add** (Home and New entry): `maksi 35k gopay`, `taxi 180rb dinas`, `lunch 50k kemarin`, `+ bonus 500k`. It knows your account names, and brings back the category and account you used last time for the same item. You always see what it understood before saving. Plain rules, no AI: `src/lib/quickadd.ts`.
+- **Several at once**: `maksi 16rb, kopi 20rb, taxi 180rb dinas`, or one per line. Each needs its own amount, so `nasi, ayam 35rb` stays one entry. A day or account said first counts for all of them: `kemarin: maksi 16rb, maklam 23rb`. They're saved together, or not at all.
 - `/add?q=maksi 35k gopay` opens the form filled in, e.g. for a shortcut on your phone's home screen.
 - **Entries**: grouped by day, tap to edit, repeat or delete. Search looks through every month (item, note, friend, account, amount).
 - **Download**: *Spreadsheet* is a CSV of all your entries, *Full backup* a JSON with accounts, budgets and recurring rules too.

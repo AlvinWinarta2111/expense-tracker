@@ -180,6 +180,40 @@ function takeFriends(text: string, people: string[]): { text: string; split: boo
   return { text: text.slice(0, m.index), split: true, friends };
 }
 
+const SPLIT = /\b(?:split|patungan)\b/i;
+
+/**
+ * "maksi 16rb, kopi 20rb" is two entries, and so are two lines. A comma only counts when both sides have an amount of
+ * their own, so "nasi, ayam 35rb" stays one. A day or account said first ("kemarin: …") goes for everything after it.
+ */
+export function quickParts(input: string, ctx: QuickContext): string[] {
+  const undated = (t: string) => takeDate(t, ctx.today).text.trim();
+  const priced = (t: string) => takeAmount(undated(t), ctx.wholeNumbersAreAmounts).amount !== null;
+  const rest = (t: string) => takeAccount(`· ${undated(t)}`, ctx.accounts).text.trim();
+  const out: string[] = [];
+  let lead = "";
+  for (const line of input.split(/[\n;]+/)) {
+    let text = line.trim();
+    const first = /^([^,:]+)(?:[,:]\s*|$)/.exec(text);
+    if (first && rest(first[1]) === "·") {
+      lead = first[1].trim();
+      text = text.slice(first[0].length);
+    }
+    const mine: string[] = [];
+    let words = ""; // still waiting for an amount
+    for (const bit of text.split(/,(?!\d)|(?<=[a-z]),/i).map((t) => t.trim()).filter(Boolean)) {
+      if (priced(bit)) {
+        mine.push(words + bit);
+        words = "";
+      } else if (mine.length && !words && SPLIT.test(mine.at(-1)!)) mine.push(`${mine.pop()}, ${bit}`); // "split budi, sari"
+      else words += `${bit}, `;
+    }
+    if (words) mine.push([mine.pop(), words.slice(0, -2)].filter(Boolean).join(", "));
+    out.push(...mine.map((t) => `${undated(t) === t ? lead : undated(lead)} ${t}`.trim()));
+  }
+  return out.length > 1 ? out : input.trim() ? [input.trim()] : [];
+}
+
 /** null when nothing was typed. */
 export function parseQuick(input: string, ctx: QuickContext): QuickDraft | null {
   let text = input.trim();
@@ -197,7 +231,7 @@ export function parseQuick(input: string, ctx: QuickContext): QuickDraft | null 
   const reimbursable = dinasRe.test(acc.text);
   const withoutDinas = acc.text.replace(dinasRe, " ");
   const f = takeFriends(withoutDinas.trim() ? withoutDinas : acc.text, ctx.people);
-  const raw = f.text.replace(/\s+/g, " ").replace(/^[\s,.;:-]+|[\s,.;:-]+$/g, "");
+  const raw = f.text.replace(/\s+(?=[\s,;])/g, "").replace(/\s+/g, " ").replace(/^[\s,.;:-]+|[\s,.;:-]+$/g, "");
 
   const key = keyOf(raw);
   const exact = ctx.memory.find((m) => m.key === key);

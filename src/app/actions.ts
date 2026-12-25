@@ -50,7 +50,7 @@ export type SavedSummary = {
   reimbursable: boolean; // dinas: the office pays this back
 };
 
-export type ActionResult = { ok: boolean; error?: string; saved?: SavedSummary; message?: string };
+export type ActionResult = { ok: boolean; error?: string; saved?: SavedSummary; ids?: number[]; message?: string };
 
 const fail = (error: string): ActionResult => ({ ok: false, error });
 
@@ -147,6 +147,7 @@ async function shareRows(user: string, acc: AccountsState, shares: Share[], bill
   let owedTo;
   try {
     owedTo = await ensureReceivable(user, acc);
+    if (!acc.accounts.includes(owedTo)) acc.accounts.push(owedTo); // several split bills at once share it
   } catch (e) {
     return `Couldn't set up "Owed to me": ${(e as Error).message}. Run supabase/migrations/005_split_dinas_savings.sql first.`;
   }
@@ -158,43 +159,41 @@ async function shareRows(user: string, acc: AccountsState, shares: Share[], bill
 
 // ---------- entries ----------
 
-export async function addEntryAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
-  const user = await requireUser();
+/** The rows for one new entry, checked but not saved yet. Returns an error message when something's wrong. */
+async function entryRows(user: string, acc: AccountsState, form: FormData): Promise<{ rows: EntryRow[]; saved: Omit<SavedSummary, "ids"> } | string> {
   const b = parseBase(form, user);
-  if (typeof b === "string") return fail(b);
-
-  const acc = await getAccounts(user);
+  if (typeof b === "string") return b;
   const accountId = pickAccount(form.get("account_id"), acc);
-  if (accountId === "invalid") return fail("Pick a valid account.");
+  if (accountId === "invalid") return "Pick a valid account.";
 
   const cashback = b.direction === "Expense" ? money(form, "cashback") : 0;
   const points = b.direction === "Expense" ? money(form, "points_used") : 0;
-  if (Number.isNaN(cashback) || Number.isNaN(points)) return fail("Cashback and points must be numbers.");
-  if ((cashback || points) && !acc.ready) return fail("Cashback and points need accounts. Run the accounts migration first.");
-  if (points > b.gross) return fail("Points used can't be more than the bill.");
+  if (Number.isNaN(cashback) || Number.isNaN(points)) return "Cashback and points must be numbers.";
+  if ((cashback || points) && !acc.ready) return "Cashback and points need accounts. Run the accounts migration first.";
+  if (points > b.gross) return "Points used can't be more than the bill.";
 
   const pointsAccount = points ? pickAccount(form.get("points_account_id"), acc) : null;
   const cashbackAccount = cashback ? pickAccount(form.get("cashback_account_id"), acc) : null;
-  if (points && typeof pointsAccount !== "number") return fail("Pick which account the points were paid from.");
-  if (cashback && typeof cashbackAccount !== "number") return fail("Pick which account the cashback went into.");
+  if (points && typeof pointsAccount !== "number") return "Pick which account the points were paid from.";
+  if (cashback && typeof cashbackAccount !== "number") return "Pick which account the cashback went into.";
 
   // "Top up first": money moved into the paying account right before paying (e.g. bank → e-wallet).
   const topup = b.direction === "Expense" ? money(form, "topup_amount") : 0;
-  if (Number.isNaN(topup)) return fail("Top-up amount must be a number.");
+  if (Number.isNaN(topup)) return "Top-up amount must be a number.";
   const topupAccount = topup ? pickAccount(form.get("topup_account_id"), acc) : null;
   if (topup) {
-    if (!acc.ready) return fail("Top-ups need accounts. Run the accounts migration first.");
-    if (typeof accountId !== "number") return fail("Pick the account you paid from, so the top-up has somewhere to go.");
-    if (typeof topupAccount !== "number") return fail("Pick which account the top-up came from.");
-    if (topupAccount === accountId) return fail("The top-up has to come from a different account than the one you paid from.");
+    if (!acc.ready) return "Top-ups need accounts. Run the accounts migration first.";
+    if (typeof accountId !== "number") return "Pick the account you paid from, so the top-up has somewhere to go.";
+    if (typeof topupAccount !== "number") return "Pick which account the top-up came from.";
+    if (topupAccount === accountId) return "The top-up has to come from a different account than the one you paid from.";
   }
 
   // Split bill: friends' shares go to "Owed to me" instead of your spending.
   const shares = b.direction === "Expense" ? sharesFrom(form) : [];
-  if (typeof shares === "string") return fail(shares);
-  if (shares.length && !acc.ready) return fail("Splitting a bill needs accounts. Run the accounts migration first.");
+  if (typeof shares === "string") return shares;
+  if (shares.length && !acc.ready) return "Splitting a bill needs accounts. Run the accounts migration first.";
   const split = splitBill(b.gross, points, shares);
-  if (typeof split === "string") return fail(split);
+  if (typeof split === "string") return split;
 
   // Everything saved by one action shares a link_id, so deleting any of it deletes all of it.
   const link = cashback || points || topup || shares.length ? randomUUID() : undefined;
@@ -204,7 +203,7 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
 
   if (topup > 0) {
     const { transfer } = await getSystemCategories();
-    if (!transfer) return fail("Transfer category is missing. Run the accounts migration first.");
+    if (!transfer) return "Transfer category is missing. Run the accounts migration first.";
     const t = { ...common, item: `Transfer · ${accountName(acc, topupAccount as number)} → ${accountName(acc, accountId as number)}`, category_id: transfer.id, note: `top-up for ${b.item}`, payment_method: null };
     rows.push({ ...t, amount: -topup, account_id: topupAccount as number }, { ...t, amount: topup, account_id: accountId as number });
   }
@@ -219,7 +218,7 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
       rows.push({ ...common, item: b.item, category_id: b.category_id, amount: -split.mineFromCash || 0, note: b.note, payment_method: b.pm, account_id: accountId, reimbursable });
     }
     const theirs = await shareRows(user, acc, shares, { item: b.item, entry_date: b.entry_date, note: b.note, account_id: accountId ?? null, link_id: link ?? "" });
-    if (typeof theirs === "string") return fail(theirs);
+    if (typeof theirs === "string") return theirs;
     rows.push(...theirs);
     if (points > 0) {
       rows.push({
@@ -235,22 +234,14 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
     }
     if (cashback > 0) {
       const { cashback: cbCat } = await getSystemCategories();
-      if (!cbCat) return fail("Cashback category is missing. Run the accounts migration first.");
+      if (!cbCat) return "Cashback category is missing. Run the accounts migration first.";
       rows.push({ ...common, item: `Cashback · ${b.item}`, category_id: cbCat.id, amount: cashback, note: "", payment_method: null, account_id: cashbackAccount as number });
     }
   }
 
-  let ids: number[];
-  try {
-    ids = await insertEntries(user, rows);
-  } catch (e) {
-    return fail((e as Error).message);
-  }
-  refresh();
   return {
-    ok: true,
+    rows,
     saved: {
-      ids,
       item: b.item,
       amount: b.direction === "Income" ? b.gross : -split.mine,
       gross: b.gross,
@@ -268,6 +259,41 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
       reimbursable: Boolean(reimbursable),
     },
   };
+}
+
+export async function addEntryAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const user = await requireUser();
+  const built = await entryRows(user, await getAccounts(user), form);
+  if (typeof built === "string") return fail(built);
+  try {
+    const ids = await insertEntries(user, built.rows);
+    refresh();
+    return { ok: true, saved: { ids, ...built.saved } };
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+}
+
+/** Several entries at once (the fields of each one's form). Either all of them are saved or none. */
+export async function addManyAction(entries: [string, string][][]): Promise<ActionResult> {
+  const user = await requireUser();
+  if (!entries.length || entries.length > 60) return fail("Add between 1 and 60 entries at a time.");
+  const acc = await getAccounts(user);
+  const rows: EntryRow[] = [];
+  for (const fields of entries) {
+    const form = new FormData();
+    for (const [k, v] of fields) form.append(k, v);
+    const built = await entryRows(user, acc, form);
+    if (typeof built === "string") return fail(`${form.get("item") || "One of them"}: ${built}`);
+    rows.push(...built.rows);
+  }
+  try {
+    const ids = await insertEntries(user, rows);
+    refresh();
+    return { ok: true, ids };
+  } catch (e) {
+    return fail((e as Error).message);
+  }
 }
 
 export async function updateEntryAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
