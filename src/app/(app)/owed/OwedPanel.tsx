@@ -100,7 +100,7 @@ export function OwedPanel({ user, today, office, officeTotal, people, history, a
                   {p.lines.length > 0 && (
                     <ul className="owed-lines">
                       {p.lines.map((l, i) => (
-                        <li key={i}><span>{l.label} · {formatDate(l.date)}</span><span>{formatCurrency(l.amount, user)}</span></li>
+                        <li key={i}><span>{l.label} · {formatDate(l.date)}{l.detail && <small>{l.detail}</small>}</span><span>{formatCurrency(l.amount, user)}</span></li>
                       ))}
                     </ul>
                   )}

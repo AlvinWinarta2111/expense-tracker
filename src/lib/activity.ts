@@ -30,13 +30,15 @@ const isBill = (e: Entry) => e.kind === "normal" && !e.is_income && !e.counterpa
 export function splitBills(entries: Entry[]): { shares: Map<number, Share[]>; links: Set<string>; otherRows: Set<number> } {
   const holder = new Map<string, number>(); // link_id → first spending row
   for (const e of entries) if (isBill(e)) holder.set(e.link_id!, Math.min(e.id, holder.get(e.link_id!) ?? e.id));
+  const noteOf = new Map(entries.map((e) => [e.id, e.note]));
   const shares = new Map<number, Share[]>();
   const links = new Set<string>();
   for (const e of entries) {
     const id = e.link_id ? holder.get(e.link_id) : undefined;
     if (id === undefined || e.kind !== "transfer" || !e.counterparty || e.amount <= 0) continue;
     links.add(e.link_id!);
-    shares.set(id, [...(shares.get(id) ?? []), { name: e.counterparty, amount: e.amount }]);
+    const had = e.note && e.note !== noteOf.get(id) ? { note: e.note } : {}; // what they had, on a scanned bill
+    shares.set(id, [...(shares.get(id) ?? []), { name: e.counterparty, amount: e.amount, ...had }]);
   }
   const otherRows = new Set(entries.filter((e) => isBill(e) && holder.get(e.link_id!) !== e.id).map((e) => e.id));
   return { shares, links, otherRows };

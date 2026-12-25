@@ -6,6 +6,8 @@ import { AlertCircle, SlidersHorizontal, Zap } from "lucide-react";
 import { addEntryAction, deleteEntriesAction, type SavedSummary } from "@/app/actions";
 import type { Draft } from "@/components/EntryForm";
 import { SavedCard } from "@/components/SavedCard";
+import type { ScanJob } from "@/components/scan";
+import { ScanButton } from "@/components/ScanButton";
 import { attempt, refreshIfOnline } from "@/components/submit";
 import type { FormContext } from "@/lib/context";
 import { formatCurrency, formatDate } from "@/lib/format";
@@ -22,10 +24,12 @@ type Props = {
   initial?: string;
   /** "More options": opens the full form with what was understood. Without it, goes to the New entry page. */
   onMore?: (d: Draft) => void;
+  /** A photo of a bill was picked. Without it, that opens on the New entry page too. */
+  onScan?: (job: ScanJob) => void;
 };
 
 /** Type "maksi 35k gopay", check what it understood, save. */
-export function QuickAdd({ user, categories, accounts, today, context, initial = "", onMore }: Props) {
+export function QuickAdd({ user, categories, accounts, today, context, initial = "", onMore, onScan }: Props) {
   const router = useRouter();
   const inputId = useId();
   const [text, setText] = useState(initial);
@@ -117,6 +121,7 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
           autoComplete="off"
           enterKeyHint="done"
         />
+        {user !== "jpy" && !text && <ScanButton onScan={onScan} />}
       </div>
 
       {d && (

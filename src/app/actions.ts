@@ -134,6 +134,7 @@ function refresh() {
 }
 
 const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+const sharesFrom = (form: FormData) => parseShares(form.getAll("share_name").map(String), form.getAll("share_amount").map(String), form.getAll("share_note").map(String));
 
 /**
  * Friends' shares of a bill: each one moves from the account that paid into the hidden "Owed to me" account.
@@ -150,7 +151,7 @@ async function shareRows(user: string, acc: AccountsState, shares: Share[], bill
     return `Couldn't set up "Owed to me": ${(e as Error).message}. Run supabase/migrations/005_split_dinas_savings.sql first.`;
   }
   return shares.flatMap((s) => {
-    const t = { item: `Paid for ${s.name} · ${bill.item}`, entry_date: bill.entry_date, category_id: transfer.id, note: bill.note, payment_method: null, link_id: bill.link_id, counterparty: s.name };
+    const t = { item: `Paid for ${s.name} · ${bill.item}`, entry_date: bill.entry_date, category_id: transfer.id, note: s.note || bill.note, payment_method: null, link_id: bill.link_id, counterparty: s.name };
     return [{ ...t, amount: -s.amount, account_id: bill.account_id }, { ...t, amount: s.amount, account_id: owedTo.id }];
   });
 }
@@ -189,7 +190,7 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
   }
 
   // Split bill: friends' shares go to "Owed to me" instead of your spending.
-  const shares = b.direction === "Expense" ? parseShares(form.getAll("share_name").map(String), form.getAll("share_amount").map(String)) : [];
+  const shares = b.direction === "Expense" ? sharesFrom(form) : [];
   if (typeof shares === "string") return fail(shares);
   if (shares.length && !acc.ready) return fail("Splitting a bill needs accounts. Run the accounts migration first.");
   const split = splitBill(b.gross, points, shares);
@@ -276,7 +277,7 @@ export async function updateEntryAction(_prev: ActionResult | null, form: FormDa
   const b = parseBase(form, user);
   if (typeof b === "string") return fail(b);
   const acc = await getAccounts(user);
-  const shares = b.direction === "Expense" ? parseShares(form.getAll("share_name").map(String), form.getAll("share_amount").map(String)) : [];
+  const shares = b.direction === "Expense" ? sharesFrom(form) : [];
   if (typeof shares === "string") return fail(shares);
   if (shares.length && !acc.ready) return fail("Splitting a bill needs accounts. Run the accounts migration first.");
   const split = splitBill(b.gross, 0, shares);

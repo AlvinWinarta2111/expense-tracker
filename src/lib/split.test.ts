@@ -77,6 +77,23 @@ test("the split form: nobody added means nothing to split", () => {
   assert.equal(resolveSplit(state({ friends: [{ name: "Budi", value: "" }] }), 0, 0).problem, null);
 });
 
+test("what a friend had on a scanned bill is remembered, for when they ask", () => {
+  assert.deepEqual(parseShares(["Budi", "budi", "Sari"], ["1000", "500", "700"], ["Soto", "Es Teh", " "]), [{ name: "Budi", amount: 1500, note: "Soto, Es Teh" }, { name: "Sari", amount: 700 }]);
+  const entries = bill("a", "Lunch", "2026-01-02", "Budi", 40_000).map((e) => (e.counterparty ? { ...e, note: "Soto, Es Teh" } : e));
+  const [budi] = owedByPerson(entries, [99]);
+  assert.deepEqual(budi.lines, [{ date: "2026-01-02", label: "Lunch", amount: 40_000, detail: "Soto, Es Teh" }]);
+  assert.equal(reminderMessage({ name: "Budi", balance: 40_000, lines: budi.lines, fmt, day }), "Budi: Rp 40.000\n\n• Lunch (2026-01-02): Rp 40.000\n   Soto, Es Teh");
+  // It stays with their row in the form, whatever the row is called, and goes when you split evenly after all.
+  const friends = [{ name: "Sari", value: "30000", note: "Gyoza" }, { name: "Budi", value: "20000", note: "Soto" }];
+  assert.deepEqual(resolveSplit(state({ mode: "order", mine: "50000", friends }), 100_000, 100_000).shares, [{ name: "Sari", amount: 30_000, note: "Gyoza" }, { name: "Budi", amount: 20_000, note: "Soto" }]);
+  assert.ok(resolveSplit(state({ friends }), 100_000, 100_000).shares.every((s) => s.note === undefined));
+  // A bill paid partly with points has a second row, with its own note. That's not what they had either.
+  const points = [...bill("c", "Lunch", "2026-01-04", "Budi", 5_000).map((e) => ({ ...e, note: "team" })), row({ link_id: "c", item: "Lunch", entry_date: "2026-01-04", kind: "normal", category_id: 2, account_id: 3, amount: -2_000, note: "team · paid with points" })];
+  assert.equal(owedByPerson(points, [99])[0].lines[0].detail, undefined);
+  // The bill's own note isn't repeated as if it were theirs.
+  assert.equal(owedByPerson(bill("b", "Dinner", "2026-01-03", "Sari", 5_000).map((e) => ({ ...e, note: "birthday" })), [99])[0].lines[0].detail, undefined);
+});
+
 test("names are merged whatever the case, blanks skipped, bad rows explained", () => {
   assert.deepEqual(parseShares(["Budi", " budi ", ""], ["1000", "500", ""]), [{ name: "Budi", amount: 1500 }]);
   assert.match(parseShares([""], ["1000"]) as string, /name/);
@@ -144,6 +161,11 @@ test("messages list who pays what, ready to paste", () => {
   assert.equal(
     billMessage({ item: "Dinner", date: "2026-01-05", gross: 231_000, shares: [{ name: "Budi", amount: 77_000 }, { name: "Sari", amount: 66_000 }], payTo: "Bank A 123", fmt, day }),
     "Split bill · Dinner (2026-01-05)\nTotal: Rp 231.000\n\nBudi: Rp 77.000\nSari: Rp 66.000\n\nTransfer: Bank A 123",
+  );
+  // A scanned bill also says what for.
+  assert.equal(
+    billMessage({ item: "Dinner", date: "2026-01-05", gross: 231_000, shares: [{ name: "Budi", amount: 77_000, note: "Soto, Es Teh ×2" }, { name: "Sari", amount: 66_000 }], fmt, day }),
+    "Split bill · Dinner (2026-01-05)\nTotal: Rp 231.000\n\nBudi: Rp 77.000\n   Soto, Es Teh ×2\nSari: Rp 66.000",
   );
   assert.equal(
     reminderMessage({ name: "Budi", balance: 50_000, lines: [{ date: "2026-01-05", label: "Dinner", amount: 60_000 }, { date: "2026-01-06", label: "Paid back", amount: -10_000 }], payTo: "", fmt, day }),

@@ -9,7 +9,7 @@
 //     Overpaid by 500 and "count as income": Owed to me +500 in the Income category
 import type { Entry } from "./types";
 
-export type Share = { name: string; amount: number };
+export type Share = { name: string; amount: number; note?: string }; // note: what they had, on a scanned bill
 
 export const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -22,7 +22,7 @@ export const cleanName = (name: string) => name.trim().replace(/\s+/g, " ").slic
  * Reads the "paid for others" rows from the form (parallel name / amount lists).
  * Blank rows are skipped. The same person twice is merged. Returns an error message for bad input.
  */
-export function parseShares(names: string[], amounts: string[]): Share[] | string {
+export function parseShares(names: string[], amounts: string[], notes: string[] = []): Share[] | string {
   const merged = new Map<string, Share>();
   for (let i = 0; i < Math.max(names.length, amounts.length); i++) {
     const name = cleanName(names[i] ?? "");
@@ -33,7 +33,8 @@ export function parseShares(names: string[], amounts: string[]): Share[] | strin
     if (!raw || !Number.isFinite(amount) || amount <= 0) return `Enter how much ${name} owes you.`;
     const key = personKey(name);
     const cur = merged.get(key);
-    merged.set(key, { name: cur?.name ?? name, amount: round2((cur?.amount ?? 0) + amount) });
+    const note = [cur?.note, notes[i]?.trim().slice(0, 500)].filter(Boolean).join(", ");
+    merged.set(key, { name: cur?.name ?? name, amount: round2((cur?.amount ?? 0) + amount), ...(note ? { note } : {}) });
   }
   return [...merged.values()];
 }
@@ -73,7 +74,7 @@ export type SplitState = {
   mode: SplitMode;
   included: boolean; // even split: you're one of the people
   mine: string; // by order: what you ordered
-  friends: { name: string; value: string }[]; // value: their order (order) or what they owe (exact)
+  friends: { name: string; value: string; note?: string }[]; // value: their order (order) or what they owe (exact). note: what they had
 };
 
 const typed = (s: string) => {
@@ -90,7 +91,8 @@ export function resolveSplit(s: SplitState, gross: number, cashPart: number): { 
   const orders = rows.map((f) => typed(f.value));
   const me = s.mode === "even" ? (s.included ? 0 : null) : typed(s.mine);
   const d = divideBill(gross, s.mode, me, s.mode === "even" ? rows.map(() => 0) : orders);
-  const shares = rows.map((f, i) => ({ name: cleanName(f.name), amount: d.friends[i] }));
+  // What they had goes along with their part, unless you split it evenly after all.
+  const shares = rows.map((f, i) => ({ name: cleanName(f.name), amount: d.friends[i], ...(f.note && s.mode !== "even" ? { note: f.note } : {}) }));
   const ordered = orders.reduce((t, x) => t + x, typed(s.mine));
 
   const nameless = rows.some((f) => !f.name.trim());
@@ -152,8 +154,8 @@ export function planSettle(owed: number, received: number, resolve: "keep" | "cl
   };
 }
 
-/** One line of what someone still owes: a bill (+), or money they already sent toward it (−). */
-export type OpenLine = { date: string; label: string; amount: number };
+/** One line of what someone still owes: a bill (+), or money they already sent toward it (−). detail: what they had, on a scanned bill. */
+export type OpenLine = { date: string; label: string; amount: number; detail?: string };
 
 export type PersonBalance = {
   key: string;
@@ -170,7 +172,11 @@ export function owedByPerson(entries: Entry[], receivableIds: number[]): PersonB
   const ids = new Set(receivableIds);
   // The bill each IOU belongs to: the normal expense row sharing its link_id.
   const bills = new Map<string, Entry>();
-  for (const e of entries) if (e.link_id && e.kind === "normal" && !e.is_income && (e.account_id === null || !ids.has(e.account_id))) bills.set(e.link_id, e);
+  for (const e of entries) {
+    if (!e.link_id || e.kind !== "normal" || e.is_income || (e.account_id !== null && ids.has(e.account_id))) continue;
+    // A bill paid partly with points has two rows. Friends' parts were saved with the first one's note.
+    if (e.id < (bills.get(e.link_id)?.id ?? Infinity)) bills.set(e.link_id, e);
+  }
 
   const map = new Map<string, PersonBalance>();
   for (const e of entries) {
@@ -183,7 +189,7 @@ export function owedByPerson(entries: Entry[], receivableIds: number[]): PersonB
     if (e.entry_date >= cur.lastDate) cur.lastDate = e.entry_date;
     if (bill) cur.lastCategoryId = bill.category_id;
     const label = e.kind !== "transfer" ? e.item : bill ? bill.item : e.amount > 0 && e.item.startsWith("Paid for ") ? e.item.split(" · ").slice(1).join(" · ") || e.item : e.amount > 0 ? "You paid back" : "Paid back";
-    cur.lines.push({ date: e.entry_date, label, amount: e.amount });
+    cur.lines.push({ date: e.entry_date, label, amount: e.amount, ...(bill && e.note && e.note !== bill.note ? { detail: e.note } : {}) });
     if (Math.abs(cur.balance) < 0.005) cur.lines = []; // settled: start again
     // Paid more than they owed: only the credit matters from here on.
     else if (cur.balance < 0) cur.lines = [{ date: e.entry_date, label: "Paid extra", amount: cur.balance }];
@@ -196,12 +202,16 @@ type Money = (n: number) => string;
 const signed = (n: number, fmt: Money) => (n < 0 ? `-${fmt(-n)}` : fmt(n));
 const payLine = (payTo?: string) => (payTo?.trim() ? `\n\nTransfer: ${payTo.trim()}` : "");
 
-/** The message to send to the group after splitting a bill. Kept language-neutral so it reads fine in Indonesian and English. */
+/**
+ * The message to send to the group after splitting a bill. Kept language-neutral so it reads fine in Indonesian and English.
+ * On a scanned bill it also says what everyone had.
+ */
 export function billMessage(o: { item: string; date: string; gross: number; shares: Share[]; payTo?: string; fmt: Money; day: (iso: string) => string }): string {
-  return `Split bill · ${o.item} (${o.day(o.date)})\nTotal: ${o.fmt(o.gross)}\n\n${o.shares.map((s) => `${s.name}: ${o.fmt(s.amount)}`).join("\n")}${payLine(o.payTo)}`;
+  const line = (s: Share) => `${s.name}: ${o.fmt(s.amount)}${s.note ? `\n   ${s.note}` : ""}`;
+  return `Split bill · ${o.item} (${o.day(o.date)})\nTotal: ${o.fmt(o.gross)}\n\n${o.shares.map(line).join("\n")}${payLine(o.payTo)}`;
 }
 
 /** The message to send one person: what they owe and for what. */
 export function reminderMessage(o: { name: string; balance: number; lines: OpenLine[]; payTo?: string; fmt: Money; day: (iso: string) => string }): string {
-  return `${o.name}: ${o.fmt(o.balance)}\n\n${o.lines.map((l) => `• ${l.label} (${o.day(l.date)}): ${signed(l.amount, o.fmt)}`).join("\n")}${payLine(o.payTo)}`;
+  return `${o.name}: ${o.fmt(o.balance)}\n\n${o.lines.map((l) => `• ${l.label} (${o.day(l.date)}): ${signed(l.amount, o.fmt)}${l.detail ? `\n   ${l.detail}` : ""}`).join("\n")}${payLine(o.payTo)}`;
 }

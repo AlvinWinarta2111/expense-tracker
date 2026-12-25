@@ -10,6 +10,7 @@ This is the Next.js version of the Streamlit expense tracker, styled after the T
 | Add expense tab | **Add entry**: same fields, including Card/Cash for the `jpy` account, plus account, cashback and points |
 | (new) | **Entries**: everything by day, with search across all months and a download |
 | (new) | **Owed to me**: split bills with friends, dinas expenses the office pays back |
+| (new) | **Scan a bill**: photo or screenshot to items, to who had what, to a filled-in entry |
 | (new) | **Accounts**: balance per bank, e-wallet, cash, points wallet and credit card/PayLater; transfers between them |
 | GitHub Actions keep-alive | Daily Vercel cron at `/api/keep-alive` that pings Supabase |
 
@@ -80,6 +81,32 @@ Run `supabase/migrations/005_split_dinas_savings.sql` once, **before** deploying
 
 **Savings accounts**: set an account's type to *Savings* (Accounts → pencil) and Home shows it apart from money that's ready to spend.
 
+## Scan a bill (update 6)
+
+The camera in the quick add bar (Home and New entry) takes a photo or a screenshot of a food order. No database change is needed.
+
+1. **It's read on your own server** (`/api/scan`, about 3 seconds). No API key, no cost per scan, nothing sent to anyone else, and the photo isn't kept.
+2. **It checks itself.** Quantity x price has to be the amount, and the items plus tax, service and discounts have to be the total. A misread price is corrected only when the bill leaves one possible answer, and you can see what was changed. Otherwise it says how much is off, and the pencil shows each line's piece of the photo next to its price.
+3. **Who had what?** Add names, then tap a name and tap what they had, slide down the squares to give several at once, or drag an item onto a name (on a phone by its grip, or after holding it for a moment).
+
+| You do | What it means |
+|---|---|
+| Tap "Ocha ×4" for Budi | He had one of the four. "3 left" until the others are given out |
+| Give a dish to someone when it's all taken | They share it |
+| **Everyone** | Shared equally, also by anyone you add later |
+| **Rest is mine** / **Share the rest** | For whatever nobody has yet |
+
+4. **The usual form opens, filled in**, split *By order*: tax, service and discounts are spread by what each person had. Nothing is saved until you press Save. A shop you've been to brings back its category and account.
+
+What each friend had is kept in the note of their part, so the WhatsApp message, **Remind** and the search on Entries know it too ("gyoza" finds the bill).
+
+Good to know:
+- It reads Latin letters, so the yen ledger doesn't have the camera. See `models/README.md` to add others.
+- Handwritten bills don't work. A slip with only a total (petrol, parking, a card slip) fills in the total.
+- When it can't be sure it says so, in orange. Look at the photo then: the total it shows is the printed one, not a guess.
+- From photo to entry: `src/lib/ocr.ts` reads the text, `textlines.ts` puts a name and its price on the same line, `billline.ts` works out what one line says, `billcheck.ts` makes the numbers agree, `bill.ts` puts the bill together, and `claims.ts` keeps who had what. When a bill is read wrong, type it out in `bill.test.ts` first, then fix the rule.
+- `next.config.ts` lists the files the reader needs, because the build can't find them by itself. `.npmrc` stops its runtime from downloading a few hundred MB of graphics-card files. Without either, scanning breaks on Vercel while everything else keeps working.
+
 ## Quick add, entries and backup
 
 - **Quick add** (Home and New entry): `maksi 35k gopay`, `taxi 180rb dinas`, `lunch 50k kemarin`, `+ bonus 500k`. It knows your account names, and brings back the category and account you used last time for the same item. You always see what it understood before saving. Plain rules, no AI: `src/lib/quickadd.ts`.
@@ -89,7 +116,7 @@ Run `supabase/migrations/005_split_dinas_savings.sql` once, **before** deploying
 
 ## Tests
 
-`npm test` runs the money rules (splits, payouts, budgets, monthly totals, quick add) with Node's built-in runner. No extra packages; needs Node 22.18 or newer. Run it before changing anything in `src/lib`.
+`npm test` runs the money rules (splits, payouts, budgets, monthly totals, quick add, scanned bills) with Node's built-in runner, and reads two test bills from start to finish. No extra packages; needs Node 22.18 or newer. Run it before changing anything in `src/lib`.
 
 ## Deploy to Vercel
 

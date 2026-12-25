@@ -1,6 +1,6 @@
 "use client";
 
-import { Plus, Users, X } from "lucide-react";
+import { Plus, ReceiptText, Users, X } from "lucide-react";
 import { currencyFor, formatCurrency } from "@/lib/format";
 import { personKey, resolveSplit, type SplitMode, type SplitState } from "@/lib/split";
 
@@ -19,10 +19,11 @@ type Props = {
   people: string[]; // friends you've split with before, latest first
   open: boolean;
   onToggle: (open: boolean) => void;
+  onItems?: () => void; // the bill was scanned: change who had what
 };
 
 /** "Split with friends" on the entry form. Sends each friend's part along as share_name / share_amount. */
-export function SplitBill({ user, gross, cashPart, state, onChange, people, open, onToggle }: Props) {
+export function SplitBill({ user, gross, cashPart, state, onChange, people, open, onToggle, onItems }: Props) {
   const symbol = currencyFor(user).symbol;
   const r = resolveSplit(state, gross, cashPart);
   const partOf = (name: string) => r.shares.find((s) => personKey(s.name) === personKey(name))?.amount ?? 0;
@@ -100,6 +101,7 @@ export function SplitBill({ user, gross, cashPart, state, onChange, people, open
       </datalist>
 
       <div className="chip-row">
+        {onItems && <button type="button" className="chip-button strong" onClick={onItems}><ReceiptText size={12} /> Who had what</button>}
         {suggestions.map((p) => (
           <button key={p} type="button" className="chip-button" onClick={() => add(p)}><Plus size={12} /> {p}</button>
         ))}
@@ -121,6 +123,7 @@ export function SplitBill({ user, gross, cashPart, state, onChange, people, open
           <span key={s.name}>
             <input type="hidden" name="share_name" value={s.name} />
             <input type="hidden" name="share_amount" value={String(s.amount)} />
+            <input type="hidden" name="share_note" value={s.note ?? ""} />
           </span>
         ))}
     </details>

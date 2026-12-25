@@ -50,7 +50,7 @@ export function ShareMessage({ user, build }: { user: string; build: (payTo: str
       </label>
       <label className="field">
         Message
-        <textarea rows={Math.min(12, message.split("\n").length + 1)} value={message} onChange={(e) => setEdited(e.target.value)} />
+        <textarea rows={Math.min(14, message.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 42)), 1))} value={message} onChange={(e) => setEdited(e.target.value)} />
       </label>
       <div className="share-buttons">
         <button type="button" className="secondary-button" onClick={copy}>{copied ? <Check size={15} /> : <Copy size={15} />} {copied ? "Copied" : "Copy"}</button>

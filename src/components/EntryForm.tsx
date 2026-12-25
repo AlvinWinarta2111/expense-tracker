@@ -4,8 +4,11 @@ import Link from "next/link";
 import { useActionState, useEffect, useRef, useState } from "react";
 import { AlertCircle, ArrowRightLeft, Coins, Save } from "lucide-react";
 import type { ActionResult } from "@/app/actions";
+import type { Scan } from "@/components/scan";
+import { ScanSheet } from "@/components/ScanSheet";
 import { SplitBill } from "@/components/SplitBill";
 import { safely, submitWith } from "@/components/submit";
+import { toSplit } from "@/lib/claims";
 import { currencyFor, formatCurrency } from "@/lib/format";
 import type { ItemMemory } from "@/lib/quickadd";
 import { resolveSplit, round2, type Share, type SplitState } from "@/lib/split";
@@ -26,6 +29,7 @@ export type Draft = {
   split?: boolean;
   friends?: string[];
   payment?: "Card" | "Cash" | null; // yen
+  scan?: Scan; // a scanned bill, with who had what
 };
 
 type Props = {
@@ -88,6 +92,11 @@ const num = (s: string) => {
 };
 
 const NO_SPLIT: SplitState = { mode: "even", included: true, mine: "", friends: [] };
+/** A scanned bill becomes a split "by order", or no split when it was all yours. */
+const splitOf = (s: Scan): SplitState => {
+  const split = toSplit(s.bill.items, s.claims, s.people);
+  return split.friends.length ? split : NO_SPLIT;
+};
 
 export function EntryForm({ user, categories, accounts, today, action, entry, shares, splittable = true, draft, submitLabel = "Save", onDone, onCancel, budgetInfo, balances, people = [], memory = [], defaultAccountId }: Props) {
   const [state, formAction, pending] = useActionState(safely(action), null);
@@ -119,10 +128,14 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
   const [amount, setAmount] = useState(entry ? String(round2(Math.abs(entry.amount) + (shares ?? []).reduce((t, x) => t + x.amount, 0))) : draft?.amount ? String(draft.amount) : "");
   const [split, setSplit] = useState<SplitState>(() =>
     shares?.length
-      ? { ...NO_SPLIT, mode: "exact", friends: shares.map((x) => ({ name: x.name, value: String(x.amount) })) }
-      : { ...NO_SPLIT, friends: (draft?.friends ?? []).map((name) => ({ name, value: "" })) },
+      ? { ...NO_SPLIT, mode: "exact", friends: shares.map((x) => ({ name: x.name, value: String(x.amount), note: x.note })) }
+      : draft?.scan
+        ? splitOf(draft.scan)
+        : { ...NO_SPLIT, friends: (draft?.friends ?? []).map((name) => ({ name, value: "" })) },
   );
   const [splitOpen, setSplitOpen] = useState(Boolean(shares?.length || draft?.split));
+  const [scan, setScan] = useState(draft?.scan);
+  const [rescan, setRescan] = useState(false); // changing who had what
   const [cashback, setCashback] = useState("");
   const [points, setPoints] = useState("");
   const [mainAcc, setMainAcc] = useState(mainDefault == null ? "" : String(mainDefault));
@@ -198,6 +211,7 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
         setTopup("");
         setSplit(NO_SPLIT);
         setSplitOpen(false);
+        setScan(undefined);
       }
       onDone?.(state);
     }
@@ -233,6 +247,7 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
   const suggestions = entry ? [] : memory.filter((m) => m.key !== typedItem && (!typedItem || m.key.startsWith(typedItem))).slice(0, 6);
 
   return (
+    <>
     <form ref={formRef} onSubmit={submitWith(formAction)}>
       {entry && <input type="hidden" name="id" value={entry.id} />}
       {entry && <input type="hidden" name="shares_shown" value={shares?.length ?? 0} />}
@@ -336,7 +351,7 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
         </p>
       )}
 
-      {showSplit && <SplitBill user={user} gross={gross} cashPart={round2(gross - pt)} state={split} onChange={setSplit} people={people} open={splitOpen} onToggle={setSplitOpen} />}
+      {showSplit && <SplitBill user={user} gross={gross} cashPart={round2(gross - pt)} state={split} onChange={setSplit} people={people} open={splitOpen} onToggle={setSplitOpen} onItems={scan && (() => setRescan(true))} />}
 
       {hasAccounts && isExpense && !entry?.counterparty && (
         <label className="check-card">
@@ -463,5 +478,22 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
         </button>
       </div>
     </form>
+    {/* Outside the form: its own fields and buttons mustn't submit this one. */}
+    {rescan && scan && (
+      <ScanSheet
+        user={user}
+        known={people}
+        canSplit={hasAccounts}
+        scan={scan}
+        onClose={() => setRescan(false)}
+        onDone={(s) => {
+          if (s.bill.total !== scan.bill.total) setAmount(String(s.bill.total)); // otherwise keep what you typed
+          setScan(s);
+          setSplit(splitOf(s));
+          setRescan(false);
+        }}
+      />
+    )}
+    </>
   );
 }
