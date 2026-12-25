@@ -2,18 +2,23 @@
 
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { Camera } from "lucide-react";
+import { Camera, Images } from "lucide-react";
 import { handOver, startScan, type ScanJob } from "@/components/scan";
 
 type Props = {
+  /** Opens the camera straight away. Without this you choose a picture you already have. */
+  camera?: boolean;
   /** What to do with it. Without this it opens on the New entry page. */
   onScan?: (job: ScanJob) => void;
   className?: string;
   children?: React.ReactNode;
 };
 
-/** Pick or take a photo of a bill. On a phone this offers the camera as well as your photos. */
-export function ScanButton({ onScan, className = "icon-button", children = <Camera size={20} /> }: Props) {
+/**
+ * Take a photo of a bill, or pick one. Those are two buttons, because since Android 14 a phone only offers the camera when
+ * it's asked for it, and then it doesn't offer your pictures. A computer always lets you pick a file, so there one is enough.
+ */
+export function ScanButton({ camera, onScan, className = "icon-button", children = camera ? <Camera size={20} /> : <Images size={19} /> }: Props) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
 
@@ -32,10 +37,11 @@ export function ScanButton({ onScan, className = "icon-button", children = <Came
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(pick, []);
 
+  const label = camera ? "Scan a bill" : "Scan a picture or screenshot you have";
   return (
-    <label className={`scan-button ${className}`} title="Scan a bill">
+    <label className={`scan-button ${camera ? "" : "scan-saved"} ${className}`} title={label}>
       {children}
-      <input ref={input} type="file" accept="image/*" aria-label="Scan a bill" onChange={pick} />
+      <input ref={input} type="file" accept="image/*" capture={camera ? "environment" : undefined} aria-label={label} onChange={pick} />
     </label>
   );
 }

@@ -121,7 +121,7 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
           autoComplete="off"
           enterKeyHint="done"
         />
-        {user !== "jpy" && !text && <ScanButton onScan={onScan} />}
+        {user !== "jpy" && !text && <><ScanButton onScan={onScan} /><ScanButton camera onScan={onScan} /></>}
       </div>
 
       {d && (

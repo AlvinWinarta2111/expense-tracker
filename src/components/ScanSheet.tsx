@@ -70,7 +70,8 @@ export function ScanSheet({ job: first, scan: before, onClose, ...rest }: Props)
                 <div className="form-error" role="alert"><AlertCircle size={15} /> {error}</div>
                 <div className="form-actions">
                   <button type="button" className="ghost-button" onClick={onClose}>Type it in</button>
-                  <ScanButton className="primary-button" onScan={setJob}>Try another photo</ScanButton>
+                  <ScanButton onScan={setJob} />
+                  <ScanButton camera className="primary-button" onScan={setJob}>Try another photo</ScanButton>
                 </div>
               </>
             ) : (

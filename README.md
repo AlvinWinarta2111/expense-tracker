@@ -83,7 +83,7 @@ Run `supabase/migrations/005_split_dinas_savings.sql` once, **before** deploying
 
 ## Scan a bill (update 6)
 
-The camera in the quick add bar (Home and New entry) takes a photo or a screenshot of a food order. No database change is needed.
+The camera in the quick add bar (Home and New entry) takes a photo of a bill. On a phone there's a second button for a picture you already have, like a screenshot of a food order. No database change is needed.
 
 1. **It's read on your own server** (`/api/scan`, about 3 seconds). No API key, no cost per scan, nothing sent to anyone else, and the photo isn't kept.
 2. **It checks itself.** Quantity x price has to be the amount, and the items plus tax, service and discounts have to be the total. A misread price is corrected only when the bill leaves one possible answer, and you can see what was changed. Otherwise it says how much is off, and the pencil shows each line's piece of the photo next to its price.

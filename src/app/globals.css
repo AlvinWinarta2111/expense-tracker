@@ -539,7 +539,9 @@ a.cat-name:hover { text-decoration: underline; }
 /* ---------- scan a bill ---------- */
 .scan-button { position: relative; cursor: pointer; }
 .scan-button input, .quick-line .scan-button input { position: absolute; width: 1px; height: 1px; padding: 0; opacity: 0; pointer-events: none; }
-.quick-line .scan-button { flex: 0 0 auto; margin-right: -7px; }
+.quick-line .scan-button { flex: 0 0 auto; margin: 0 -7px 0 -5px; }
+.form-actions .scan-saved { align-self: center; }
+@media (pointer: fine) { .scan-button.scan-saved { display: none; } } /* a computer: one button that picks a file is enough */
 .scan-button:focus-within { outline: 2px solid var(--green); }
 .scan-sheet { display: flex; flex-direction: column; padding: 0; overflow: hidden; min-height: min(560px, calc(100vh - 40px)); }
 .scan-sheet .composer-head { padding: 22px 22px 0; margin-bottom: 12px; gap: 12px; }
