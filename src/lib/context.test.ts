@@ -7,9 +7,14 @@ import type { Account } from "./types.ts";
 const acc = (id: number, name: string, kind: Account["kind"]): Account => ({ id, user_id: "u", name, kind, archived: false, sort_order: id });
 const accounts = [acc(1, "Bank", "bank"), acc(2, "Wallet", "ewallet"), acc(3, "Beans", "points"), acc(4, "Nest egg", "savings"), acc(5, "Other bank", "bank"), acc(9, "Owed to me", "receivable")];
 
-test("pays from the account used last; friends pay into the bank used last", () => {
-  const c = formContext([entry({ id: 20, account_id: 1 }), entry({ id: 21, account_id: 2 }), entry({ id: 22, account_id: 3 }), entry({ id: 23, account_id: 4 })], accounts);
-  assert.deepEqual([c.defaultAccountId, c.receiveAccountId], [2, 1]);
+const used = (...ids: number[]) => ids.map((account_id, i) => entry({ id: 20 + i, account_id }));
+
+test("pays from the account used most in the last ten expenses; friends pay into the bank used last", () => {
+  const c = formContext(used(1, 1, 5, 2, 3, 4), accounts);
+  assert.deepEqual([c.defaultAccountId, c.receiveAccountId], [1, 5]); // one coffee from the wallet doesn't change what you usually use
+  assert.equal(formContext(used(1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2), accounts).defaultAccountId, 2); // but switching to it does
+  assert.equal(formContext(used(1, 2), accounts).defaultAccountId, 2); // as often: the latest
+  assert.equal(formContext(used(3, 4), accounts).defaultAccountId, 1); // points and savings aren't suggested
 });
 
 test("once someone has paid you back, that account is suggested again", () => {

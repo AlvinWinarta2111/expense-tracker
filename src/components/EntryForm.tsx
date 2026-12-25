@@ -49,7 +49,7 @@ type Props = {
   balances?: Record<number, number>; // add mode: current balance per account, to suggest a top-up
   people?: string[]; // friends you've split with before
   memory?: ItemMemory[]; // add mode: what you've logged before, to fill in category and account
-  defaultAccountId?: number | null; // add mode: the account you paid with last
+  defaultAccountId?: number | null; // add mode: the account you usually pay with
 };
 
 export function AccountSelect({
@@ -174,18 +174,17 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
     if (!picked.current.account && known.account_id !== null && list.some((a) => a.id === known.account_id)) setMainAcc(String(known.account_id));
   }
 
-  // New entries start with the category and account you used last time (per user, on this device).
+  // New entries start with the category you used last time (per user, on this device).
   const memoryKey = `ems:last:${user}`;
   useEffect(() => {
     if (entry || draft) return;
     try {
-      const last = JSON.parse(localStorage.getItem(memoryKey) ?? "null") as { categoryId?: number; accountId?: string } | null;
+      const last = JSON.parse(localStorage.getItem(memoryKey) ?? "null") as { categoryId?: number } | null;
       const c = categories.find((x) => x.id === last?.categoryId);
       if (c) {
         setCategoryId(c.id);
         setDirection(c.is_income ? "Income" : "Expense");
       }
-      if (last?.accountId !== undefined && (last.accountId === "" || list.some((a) => String(a.id) === last.accountId))) setMainAcc(last.accountId);
     } catch {
       // storage unavailable: keep defaults
     }
@@ -196,7 +195,7 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
     if (state?.ok) {
       if (!entry) {
         try {
-          localStorage.setItem(memoryKey, JSON.stringify({ categoryId, accountId: mainAcc }));
+          localStorage.setItem(memoryKey, JSON.stringify({ categoryId }));
         } catch {
           // ignore
         }
