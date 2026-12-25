@@ -1,15 +1,18 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeftRight, Banknote, Coins, CreditCard, HandCoins, Landmark, Pencil, PiggyBank, Plus, Scale, Smartphone, Archive, HelpCircle } from "lucide-react";
-import { adjustBalanceAction, createAccountAction, transferAction, updateAccountAction } from "@/app/actions";
+import { createAccountAction, transferAction, updateAccountAction } from "@/app/actions";
 import { AccountSelect } from "@/components/EntryForm";
 import { ErrorLine, Shell, useDone } from "@/components/Modal";
 import { safely, submitWith } from "@/components/submit";
 import { ACCOUNT_KINDS, ACCOUNT_KIND_COLORS, accountKindLabel, currencyFor, formatCurrency, formatDate } from "@/lib/format";
+import type { FormContext } from "@/lib/context";
 import type { AccountBalance } from "@/lib/stats";
-import type { Account, AccountKind, Category } from "@/lib/types";
+import type { Account, AccountKind, AccountsState, Category } from "@/lib/types";
+import { BalanceCheck } from "./BalanceCheck";
 
 const KIND_ICON: Record<AccountKind, React.ComponentType<{ size?: number }>> = {
   bank: Landmark,
@@ -30,25 +33,32 @@ type Props = {
   monthName: string;
   transfers: Transfer[];
   feeCategories: Category[];
+  accounts: AccountsState;
+  categories: Category[];
+  context: FormContext;
+  checked: Record<number, string>; // per account: "checked yesterday"
+  checkNote: string; // "9 of 11 balances haven't been checked this week."
+  check?: boolean; // open the balance check right away
 };
 
 type Modal =
   | { type: "new" }
   | { type: "transfer"; from?: string; to?: string }
   | { type: "edit"; account: Account; balance: number }
-  | { type: "adjust"; account: Account; balance: number }
+  | { type: "check"; only?: number }
   | null;
 
-export function AccountsPanel({ user, rows, unassigned, today, monthName, transfers, feeCategories }: Props) {
+export function AccountsPanel({ user, rows, unassigned, today, monthName, transfers, feeCategories, accounts: state, categories, context, checked, checkNote, check }: Props) {
   const router = useRouter();
-  const [modal, setModal] = useState<Modal>(null);
+  const [modal, setModal] = useState<Modal>(check && rows.length ? { type: "check" } : null);
   const [toast, setToast] = useState<string | null>(null);
   const accounts = rows.map((r) => r.account!) as Account[];
   const hasUnassigned = Math.abs(unassigned.balance) > 0.004;
 
   function done(msg?: string) {
     setModal(null);
-    router.refresh();
+    if (check) router.replace("/accounts", { scroll: false }); // so a reload doesn't open the check again
+    else router.refresh();
     if (msg) {
       setToast(msg);
       setTimeout(() => setToast(null), 2600);
@@ -73,6 +83,13 @@ export function AccountsPanel({ user, rows, unassigned, today, monthName, transf
           </div>
         </div>
 
+        {accounts.length > 0 && (
+          <div className="check-bar">
+            <Scale size={16} />
+            <span>{checkNote}</span>
+            <button className="secondary-button" onClick={() => setModal({ type: "check" })}>Check balances</button>
+          </div>
+        )}
         {!accounts.length ? (
           <div className="empty-state">
             <div className="empty-icon"><Landmark size={21} /></div>
@@ -89,11 +106,11 @@ export function AccountsPanel({ user, rows, unassigned, today, monthName, transf
                 <div key={a.id} className="account-card">
                   <div className="account-top">
                     <span className="account-icon" style={{ background: `${ACCOUNT_KIND_COLORS[a.kind]}1f`, color: ACCOUNT_KIND_COLORS[a.kind] }}><Icon size={16} /></span>
-                    <span className="account-name">
+                    <Link className="account-name" href={`/entries?account=${a.id}`} title="See what went in and out">
                       <b>{a.name}</b>
-                      <small>{accountKindLabel(a.kind)}</small>
-                    </span>
-                    <button className="icon-button" title="Adjust balance to match your bank/app" onClick={() => setModal({ type: "adjust", account: a, balance: r.balance })}><Scale size={14} /></button>
+                      <small>{accountKindLabel(a.kind)} <span>{checked[a.id]}</span></small>
+                    </Link>
+                    <button className="icon-button" title="Check against your bank or app" aria-label={`Check ${a.name}`} onClick={() => setModal({ type: "check", only: a.id })}><Scale size={14} /></button>
                     <button className="icon-button" title="Edit account" onClick={() => setModal({ type: "edit", account: a, balance: r.balance })}><Pencil size={14} /></button>
                   </div>
                   <div className={`account-balance ${r.balance < 0 ? "neg" : ""}`}>{formatCurrency(r.balance, user)}</div>
@@ -159,7 +176,7 @@ export function AccountsPanel({ user, rows, unassigned, today, monthName, transf
       {modal?.type === "transfer" && (
         <TransferModal user={user} accounts={accounts} feeCategories={feeCategories} today={today} from={modal.from} to={modal.to} onClose={() => setModal(null)} onDone={done} />
       )}
-      {modal?.type === "adjust" && <AdjustModal user={user} account={modal.account} balance={modal.balance} today={today} onClose={() => setModal(null)} onDone={done} />}
+      {modal?.type === "check" && <BalanceCheck {...{ user, rows, accounts: state, categories, context, today }} only={modal.only} onClose={() => done()} onDone={done} />}
       {modal?.type === "edit" && <EditAccountModal user={user} account={modal.account} balance={modal.balance} onClose={() => setModal(null)} onDone={done} />}
 
       {toast && <div className="toast">{toast}</div>}
@@ -324,53 +341,6 @@ function EditAccountModal({ user, account, balance, onClose, onDone }: { user: s
             <Archive size={14} /> Archive
           </button>
           <button type="button" className="ghost-button" onClick={onClose} style={{ order: 2 }}>Cancel</button>
-        </div>
-      </form>
-    </Shell>
-  );
-}
-
-function AdjustModal({ user, account, balance, today, onClose, onDone }: { user: string; account: Account; balance: number; today: string; onClose: () => void; onDone: (m?: string) => void }) {
-  const [state, action, pending] = useActionState(safely(adjustBalanceAction), null);
-  useDone(state, onDone);
-  const [actual, setActual] = useState("");
-  const symbol = currencyFor(user).symbol;
-  const n = Number(actual);
-  const diff = actual.trim() !== "" && Number.isFinite(n) ? Math.round((n - balance) * 100) / 100 : null;
-  return (
-    <Shell kicker="Adjust balance" title={account.name} onClose={onClose}>
-      <form onSubmit={submitWith(action)}>
-        <input type="hidden" name="id" value={account.id} />
-        <div className="form-grid">
-          <label className="field span-2">
-            {account.kind === "credit" ? "Amount owed per your card app (as a negative number)" : "Balance your bank / app shows now"}
-            <span className="amount-input">
-              <em>{symbol}</em>
-              <input name="actual_balance" type="number" step="any" placeholder={String(balance)} value={actual} onChange={(e) => setActual(e.target.value)} required autoFocus />
-            </span>
-          </label>
-          <label className="field">
-            Date
-            <input name="entry_date" type="date" defaultValue={today} required />
-          </label>
-        </div>
-        <div className="split-summary" style={{ marginTop: 14 }}>
-          <div className="head"><span>In this app now</span><b>{formatCurrency(balance, user)}</b></div>
-          {diff !== null && (
-            <div className={diff >= 0 ? "in" : ""}>
-              <span>{diff === 0 ? "Already matches" : "Correction to add"}</span>
-              <b>{diff > 0 ? "+" : diff < 0 ? "−" : ""}{formatCurrency(Math.abs(diff), user)}</b>
-            </div>
-          )}
-        </div>
-        <p className="form-hint">
-          The correction changes the balance but isn&apos;t counted as income or spending. If the gap is a purchase you forgot to log,
-          add it as a normal entry instead so it shows up in your spending.
-        </p>
-        <ErrorLine state={state} />
-        <div className="form-actions">
-          <button type="button" className="ghost-button" onClick={onClose}>Cancel</button>
-          <button type="submit" className="primary-button" disabled={pending || diff === null}><Scale size={15} /> {pending ? "Saving…" : "Save adjustment"}</button>
         </div>
       </form>
     </Shell>

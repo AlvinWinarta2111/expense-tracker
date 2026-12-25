@@ -18,8 +18,9 @@ export async function GET(req: Request) {
     let body: string;
     if (json) {
       // Archived accounts too: older entries still point to them.
-      const [categories, budgets, recurring, all] = await Promise.all([getCategories(true), getBudgets(user), getRecurring(user), supabase().from("accounts").select("*").eq("user_id", user).order("id")]);
-      body = JSON.stringify({ app: "EMS", user, exported_at: new Date().toISOString(), categories, accounts: all.data ?? accounts.accounts, budgets: budgets.budgets, recurring: recurring.items, entries }, null, 1);
+      const own = (table: string) => supabase().from(table).select("*").eq("user_id", user);
+      const [categories, budgets, recurring, all, checks] = await Promise.all([getCategories(true), getBudgets(user), getRecurring(user), own("accounts").order("id"), own("balance_checks").order("id")]);
+      body = JSON.stringify({ app: "EMS", user, exported_at: new Date().toISOString(), categories, accounts: all.data ?? accounts.accounts, budgets: budgets.budgets, recurring: recurring.items, balance_checks: checks.data ?? [], entries }, null, 1);
     } else {
       body = toCsv(entries);
     }

@@ -43,6 +43,7 @@ export type Entry = {
   reimbursable: boolean; // dinas: the office pays this back
   reimbursed_by: string | null; // link_id of the payout that paid it back
   budget_date: string | null; // the date it counts toward for income/spending/budgets; null = entry_date
+  created_at?: string | null; // when it was typed in
   running_balance: number;
   month: string; // YYYY-MM it counts toward (budget_date ?? entry_date)
 };

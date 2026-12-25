@@ -2,9 +2,11 @@ import Link from "next/link";
 import { ArrowRight, Coins, PiggyBank, Plus, TrendingDown, Wallet } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { toActivity } from "@/lib/activity";
+import { checkedOn, getChecks } from "@/lib/checks";
 import { formContext } from "@/lib/context";
 import { getAccounts, getCategories, getEntries, todayISO } from "@/lib/data";
 import { ACCOUNT_KIND_COLORS, categoryColor, formatCurrency, formatDate, monthLabel, shiftMonth } from "@/lib/format";
+import { unchecked } from "@/lib/gap";
 import { comparable, daysInMonth, leftToSpend, paceSeries, stillToCome, untilPayday } from "@/lib/month";
 import { catchUpRecurring, getBudgets, getRecurring } from "@/lib/plan";
 import { awaitingOffice } from "@/lib/reimburse";
@@ -35,8 +37,8 @@ export default async function OverviewPage() {
   try {
     await catchUpRecurring(user);
     const accountsP = getAccounts(user);
-    const [accounts, entries, budgets, categories, recurring] = await Promise.all([accountsP, getEntries(user, accountsP), getBudgets(user), getCategories(), getRecurring(user)]);
-    data = { accounts, entries, budgets: budgets.budgets, categories, recurring: recurring.items };
+    const [accounts, entries, budgets, categories, recurring, checks] = await Promise.all([accountsP, getEntries(user, accountsP), getBudgets(user), getCategories(), getRecurring(user), getChecks(user)]);
+    data = { accounts, entries, budgets: budgets.budgets, categories, recurring: recurring.items, checks };
   } catch (e) {
     return <>{header}<DataError message={(e as Error).message} /></>;
   }
@@ -74,6 +76,8 @@ export default async function OverviewPage() {
   ].filter((g) => g.rows.length);
   const unassigned = balances?.unassigned.balance ?? 0;
   const empty = sorted.filter((r) => r.account!.kind !== "receivable" && Math.abs(r.balance) < 0.005).length;
+  const own = sorted.filter((r) => r.account!.kind !== "receivable").map((r) => r.account!.id);
+  const old = unchecked(own, checkedOn(entries, data.checks), today).length;
 
   // Money on its way back
   const office = awaitingOffice(entries);
@@ -277,6 +281,11 @@ export default async function OverviewPage() {
                   </li>
                 )}
                 {empty > 0 && <li className="muted">{empty} empty account{empty === 1 ? "" : "s"}</li>}
+                {own.length > 0 && (
+                  <li className="muted check-line">
+                    {old ? <>{old === own.length ? "Not" : `${old} of ${own.length} not`} compared with your bank this week <Link href="/accounts?check=1">Check</Link></> : "All compared with your bank this week"}
+                  </li>
+                )}
               </ul>
             </section>
           )}

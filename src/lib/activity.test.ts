@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { filterEntries, splitBills, toActivity } from "./activity.ts";
+import { balanceAfter, filterEntries, splitBills, toActivity } from "./activity.ts";
 import { toCsv } from "./export.ts";
 import { entry } from "./testing.ts";
 
@@ -112,4 +112,10 @@ test("csv: quotes, commas and line breaks survive, amounts stay plain numbers", 
   assert.equal(head, "\uFEFFDate,Item,Category,Type,Amount,Account,Note,Friend,Dinas,Counts in,Group,ID");
   assert.equal(first, '2026-03-10,"Say ""hi"", ok",Food,Expense,-48164,Bank,"two\nlines",,,2026-03,,1');
   assert.match(csv, /Paid for Budi · Dinner,Transfer,Transfer,-77000,Bank,,Budi,,2026-03,a,2/);
+});
+
+test("the balance after each line, like on a bank statement", () => {
+  const rows = [entry({ ...T, id: 20, item: "Starting balance · Bank", entry_date: "2026-03-01", amount: 500_000, link_id: "o" }), ...splitBill, entry({ id: 4, entry_date: "2026-03-10", amount: -10_000 }), entry({ id: 5, entry_date: "2026-03-09", amount: -5_000 }), entry({ id: 6, entry_date: "2026-03-11", amount: -1_000, account_id: 2 })];
+  // the split bill (88.000 mine, 77.000 Budi's) left the bank as one payment of 165.000
+  assert.deepEqual(balanceAfter(rows, 1), { 20: 500_000, 5: 495_000, 1: 330_000, 4: 320_000 });
 });

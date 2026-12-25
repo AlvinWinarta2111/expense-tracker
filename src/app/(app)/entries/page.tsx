@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Download, Plus } from "lucide-react";
 import { requireUser } from "@/lib/auth";
-import { filterEntries, toActivity, type EntryFilter } from "@/lib/activity";
+import { balanceAfter, filterEntries, toActivity, type EntryFilter } from "@/lib/activity";
 import { formContext } from "@/lib/context";
 import { getAccounts, getCategories, getEntries, todayISO } from "@/lib/data";
 import { formatCurrency } from "@/lib/format";
@@ -64,6 +64,8 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
   const spent = days.reduce((s, d) => s + d.spent, 0);
   const cameIn = matches.filter((e) => e.kind === "normal" && e.amount > 0).reduce((s, e) => s + e.amount, 0);
   const shown = days.slice(0, MAX_DAYS);
+  // Everything on one account: show the balance after each line, to go through next to your bank app.
+  const after = filter.account && !q && !filter.category && !filter.type ? balanceAfter(entries, filter.account) : undefined;
 
   return (
     <>
@@ -80,7 +82,7 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
           <span>{formatCurrency(spent, user)} out{cameIn > 0 ? ` · ${formatCurrency(cameIn, user)} in` : ""}</span>
         </div>
         {shown.length ? (
-          <EntryList user={user} days={shown} today={today} categories={categories} accounts={accounts} people={formContext(entries, accounts.accounts).people} />
+          <EntryList user={user} days={shown} today={today} categories={categories} accounts={accounts} people={formContext(entries, accounts.accounts).people} after={after} />
         ) : (
           <p className="panel-body muted" style={{ fontSize: 13 }}>Nothing matches.</p>
         )}

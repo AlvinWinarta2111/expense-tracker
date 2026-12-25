@@ -26,12 +26,15 @@ type Props = {
   onMore?: (d: Draft) => void;
   /** A photo of a bill was picked. Without it, that opens on the New entry page too. */
   onScan?: (job: ScanJob) => void;
+  /** Used inside something else: another example in the box, no scanning, and a word when something was saved. */
+  hint?: string;
+  onSaved?: () => void;
 };
 
 type Fix = { category_id?: number; account_id?: number | null }; // corrected by hand
 
 /** Type "maksi 35k gopay" (or a few, with commas), check what it understood, save. */
-export function QuickAdd({ user, categories, accounts, today, context, initial = "", onMore, onScan }: Props) {
+export function QuickAdd({ user, categories, accounts, today, context, initial = "", onMore, onScan, hint, onSaved }: Props) {
   const router = useRouter();
   const inputId = useId();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -114,6 +117,7 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
       }
       reset();
       router.refresh();
+      onSaved?.();
       if (res.saved?.others.length) setSaved(res.saved);
       else {
         const label = res.saved ? `${res.saved.item} · ${formatCurrency(Math.abs(res.saved.amount), user)}` : `${entries.length} entries · ${formatCurrency(Math.abs(total), user)}`;
@@ -192,11 +196,11 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
               save();
             }
           }}
-          placeholder={user === "jpy" ? "Quick add: ramen 980 card" : "Quick add: maksi 35k, kopi 18k"}
+          placeholder={hint ?? (user === "jpy" ? "Quick add: ramen 980 card" : "Quick add: maksi 35k, kopi 18k")}
           autoComplete="off"
           enterKeyHint="done"
         />
-        {user !== "jpy" && !text && <><ScanButton onScan={onScan} /><ScanButton camera onScan={onScan} /></>}
+        {user !== "jpy" && !text && !hint && <><ScanButton onScan={onScan} /><ScanButton camera onScan={onScan} /></>}
       </div>
 
       {entries.length > 0 && (
@@ -227,6 +231,7 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
                 if (res.ok) setText(undo.text); // back in the box, ready to correct
                 else setNotice(res.error ?? "Couldn't undo.");
                 refreshIfOnline(router);
+                onSaved?.();
               })
             }
           >

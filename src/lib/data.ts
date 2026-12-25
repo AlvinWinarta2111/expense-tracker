@@ -14,7 +14,7 @@ export function supabase(): SupabaseClient {
 }
 
 /** True when an error means "this table/column doesn't exist yet" (migration not run). */
-function isMissingSchema(error: { code?: string; message?: string } | null): boolean {
+export function isMissingSchema(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
   return ["42P01", "42703", "PGRST204", "PGRST205"].includes(error.code ?? "") || /does not exist|could not find/i.test(error.message ?? "");
 }
@@ -63,6 +63,7 @@ type RawEntry = {
   reimbursable?: boolean | null;
   reimbursed_by?: string | null;
   budget_date?: string | null;
+  created_at?: string | null;
   categories: { name: string; is_income: boolean; color: string; kind?: CategoryKind } | null;
 };
 
@@ -113,6 +114,7 @@ export async function getEntries(userId: string, accounts: Account[] | Promise<A
       reimbursable: Boolean(r.reimbursable),
       reimbursed_by: r.reimbursed_by ?? null,
       budget_date: r.budget_date ?? null,
+      created_at: r.created_at ?? null,
       running_balance: running,
       month: (r.budget_date ?? r.entry_date).slice(0, 7),
     };
@@ -198,7 +200,7 @@ export async function getRows(userId: string, by: { ids: number[] } | { link: st
   }));
 }
 
-export async function updateEntry(userId: string, id: number, row: EntryRow) {
+export async function updateEntry(userId: string, id: number, row: Partial<EntryRow>) {
   const { error } = await supabase().from("entries").update(stripUnset(row)).eq("id", id).eq("user_id", userId);
   if (error) throw new Error(error.message);
 }
@@ -312,8 +314,9 @@ export async function unassignedBalance(userId: string): Promise<number> {
   return (data ?? []).reduce((s: number, r: { amount: number | string }) => s + Number(r.amount), 0);
 }
 
-/** "Today" in the app's timezone (Vercel servers run in UTC). */
-export function todayISO(): string {
+/** The date in the app's timezone (Vercel servers run in UTC). */
+export function dateOf(at: string | Date): string {
   const tz = process.env.APP_TIMEZONE || "Asia/Jakarta";
-  return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(at));
 }
+export const todayISO = () => dateOf(new Date());

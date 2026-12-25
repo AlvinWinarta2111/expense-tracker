@@ -21,10 +21,11 @@ type Props = {
   categories: Category[];
   accounts: AccountsState;
   people: string[];
+  after?: Record<number, number>; // the account's balance after each entry
 };
 
 /** Entries grouped by day. Tap one to edit, repeat or delete it. */
-export function EntryList({ user, days, today, categories, accounts, people }: Props) {
+export function EntryList({ user, days, today, categories, accounts, people, after }: Props) {
   const router = useRouter();
   const [open, setOpen] = useState<ActivityRow | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -66,6 +67,7 @@ export function EntryList({ user, days, today, categories, accounts, people }: P
                   <span className={`amount ${r.tone === "in" ? "pos" : r.tone === "move" ? "muted" : "neg"}`}>
                     {r.tone === "in" ? "+" : r.tone === "move" && r.amount >= 0 ? "" : r.amount < 0 ? "−" : ""}
                     {formatCurrency(Math.abs(r.amount), user)}
+                    {after?.[r.entry.id] !== undefined && <small>{formatCurrency(after[r.entry.id], user)}</small>}
                   </span>
                 </button>
               </li>
@@ -82,7 +84,7 @@ export function EntryList({ user, days, today, categories, accounts, people }: P
   );
 }
 
-function EntrySheet({ user, row, today, categories, accounts, people, onClose, onDone }: Omit<Props, "days"> & { row: ActivityRow; onClose: () => void; onDone: (msg: string) => void }) {
+function EntrySheet({ user, row, today, categories, accounts, people, onClose, onDone }: Omit<Props, "days" | "after"> & { row: ActivityRow; onClose: () => void; onDone: (msg: string) => void }) {
   const [view, setView] = useState<"main" | "delete" | "message">("main");
   const [error, setError] = useState<string | null>(null);
   const [busy, start] = useTransition();

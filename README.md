@@ -11,7 +11,7 @@ This is the Next.js version of the Streamlit expense tracker, styled after the T
 | (new) | **Entries**: everything by day, with search across all months and a download |
 | (new) | **Owed to me**: split bills with friends, dinas expenses the office pays back |
 | (new) | **Scan a bill**: photo or screenshot to items, to who had what, to a filled-in entry |
-| (new) | **Accounts**: balance per bank, e-wallet, cash, points wallet and credit card/PayLater; transfers between them |
+| (new) | **Accounts**: balance per bank, e-wallet, cash, points wallet and credit card/PayLater; transfers between them; a check against what your bank shows |
 | GitHub Actions keep-alive | Daily Vercel cron at `/api/keep-alive` that pings Supabase |
 
 All Supabase calls run on the server (Server Components and Server Actions). The key is never sent to the browser.
@@ -45,7 +45,6 @@ Run `supabase/migrations/002_budgets_recurring_login.sql` once. Then switch Verc
 After checking the app works, run `003_lock_down_public_key.sql`. That removes all access for the publishable key.
 
 - **Budgets & recurring** page: a monthly budget per category (Overview turns amber at 80% and red when over), and entries that repeat every month. These are added on their day by the daily job and whenever you open the app, never twice.
-- **Adjust balance** (scale icon on an account): enter what your bank shows. The difference is recorded as a correction, not as income or spending.
 - **Transfer fee**: optional fee on a transfer, counted as spending from the source account and deleted together with the transfer.
 - **Login lockout**: 5 wrong passwords from the same network, or 20 from anywhere, locks that user for 15 minutes.
 - **Install on phone**: Chrome menu → Install app, or Safari Share → Add to Home Screen. Long-press the icon for "Add entry".
@@ -108,6 +107,28 @@ Good to know:
 - When it can't be sure it says so, in orange. Look at the photo then: the total it shows is the printed one, not a guess.
 - From photo to entry: `src/lib/ocr.ts` reads the text, `textlines.ts` puts a name and its price on the same line, `billline.ts` works out what one line says, `billcheck.ts` makes the numbers agree, `bill.ts` puts the bill together, and `claims.ts` keeps who had what. When a bill is read wrong, type it out in `bill.test.ts` first, then fix the rule.
 - `next.config.ts` lists the files the reader needs, because the build can't find them by itself. `.npmrc` stops its runtime from downloading a few hundred MB of graphics-card files. Without either, scanning breaks on Vercel while everything else keeps working.
+
+## Check balances (update 7)
+
+Run `supabase/migrations/006_balance_checks.sql` once. It only adds two tables. Without it everything works, except that the app doesn't remember when you last checked.
+
+**Accounts → Check balances** (or the scale icon on one account): type what your bank or app shows, or tap ✓ when it's the same.
+
+1. **They match**: remembered. Home and Accounts say which balances haven't been compared in the last week.
+2. **They don't**: it looks for the one thing that explains the difference exactly, and you fix it with a tap. Everything typed in before the last check is left out, because it was right then.
+
+| It finds | For example |
+|---|---|
+| Paid from another account | Your bank has 40.000 more than your entries say and your e-wallet as much less: "Lunch" moves to the e-wallet |
+| Logged twice, or an entry that is exactly the difference | "Lunch" on two days in a row for the same amount |
+| A typing slip | A zero too many, or two digits swapped: with 148.000 instead of 184.000 it adds up |
+| Something you always pay the same for | Spotify, not logged since the last check |
+| Transfer fees, interest, a salary that was a bit different this time, a friend or the office that paid you back | |
+
+3. **Nothing fits**: add what's missing right there (several at once works too) and the difference counts down, or record money that moved between your accounts. **Just correct it** adds a correction that isn't income or spending. Use it last: a correction can hide two mistakes that partly cancel out.
+
+- Tap an account's name to see everything on it with the balance after each line, like a bank statement.
+- The rules are in `src/lib/gap.ts`. It asks, it never changes anything by itself.
 
 ## Quick add, entries and backup
 

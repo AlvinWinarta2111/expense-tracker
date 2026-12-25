@@ -117,6 +117,22 @@ export function toActivity(entries: Entry[], receivableIds: number[], all: Entry
   }
 }
 
+/** The account's balance after each line of the list, like a bank statement. A split bill is one line. */
+export function balanceAfter(entries: Entry[], accountId: number): Record<number, number> {
+  const out: Record<number, number> = {};
+  const lineOf = new Map<string, number>(); // split bill → the row it's shown on
+  let sum = 0;
+  for (const e of [...entries].sort((a, b) => a.entry_date.localeCompare(b.entry_date) || a.id - b.id)) {
+    if (e.account_id !== accountId) continue;
+    sum = Math.round((sum + e.amount) * 100) / 100;
+    const bill = e.link_id && (isBill(e) || (e.kind === "transfer" && e.counterparty)) ? e.link_id : null;
+    const line = (bill && lineOf.get(bill)) || e.id;
+    if (bill) lineOf.set(bill, line);
+    out[line] = sum;
+  }
+  return out;
+}
+
 export type EntryFilter = {
   q?: string;
   month?: string; // YYYY-MM, by the date it happened

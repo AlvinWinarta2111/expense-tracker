@@ -10,11 +10,13 @@ import { deleteRecurring, insertRecurring, runRecurring, saveBudgets, updateRecu
 import {
   accountBalance,
   applyChanges,
+  dateOf,
   deleteEntries,
   ensureReceivable,
   receivableRows,
   getAccounts,
   getCategories,
+  getEntries,
   getRows,
   getSystemCategories,
   isPayout,
@@ -26,7 +28,9 @@ import {
   updateEntry,
   type EntryRow,
 } from "@/lib/data";
-import { formatDate } from "@/lib/format";
+import { getChecks, saveChecks } from "@/lib/checks";
+import { formatCurrency, formatDate } from "@/lib/format";
+import { findClues, lastChecks, type Clue } from "@/lib/gap";
 import { planPayout } from "@/lib/reimburse";
 import type { AccountKind, AccountsState } from "@/lib/types";
 import { cleanName, parseShares, personKey, planSettle, round2, splitBill, type Share } from "@/lib/split";
@@ -493,32 +497,99 @@ export async function transferAction(_prev: ActionResult | null, form: FormData)
   return { ok: true, message: "Transfer saved" };
 }
 
-export async function adjustBalanceAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+/** Moves one entry to another account, or corrects its amount, without the form. Only for entries that stand on their own. */
+export async function patchEntryAction(id: number, patch: { account_id?: number; amount?: number }): Promise<ActionResult> {
   const user = await requireUser();
   const acc = await getAccounts(user);
-  const id = Number(form.get("id"));
-  const account = acc.accounts.find((a) => a.id === id);
-  if (!account) return fail("Pick a valid account.");
-  const actual = money(form, "actual_balance", true);
-  const date = String(form.get("entry_date") ?? "");
-  if (String(form.get("actual_balance") ?? "").trim() === "" || Number.isNaN(actual)) return fail("Enter the balance your bank/app shows.");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail("Pick a valid date.");
-
+  const { account_id, amount } = patch;
+  if (account_id !== undefined && !acc.accounts.some((a) => a.id === account_id && a.kind !== "receivable")) return fail("Pick a valid account.");
+  if (amount !== undefined && (!Number.isFinite(amount) || !amount)) return fail("Enter an amount.");
   try {
-    const current = await accountBalance(user, id);
-    const diff = Math.round((actual - current) * 100) / 100;
-    if (Math.abs(diff) < 0.005) return { ok: true, message: `${account.name} already matches` };
-    const { transfer } = await getSystemCategories();
-    if (!transfer) return fail("Transfer category is missing. Run the accounts migration first.");
-    // A one-sided correction: changes the balance, but isn't income or spending.
-    await insertEntries(user, [
-      { item: `Balance adjustment · ${account.name}`, entry_date: date, category_id: transfer.id, amount: diff, note: "balance adjustment", payment_method: null, account_id: id, link_id: randomUUID() },
-    ]);
+    const [row] = await getRows(user, { ids: [id] });
+    if (!row) return fail("This entry no longer exists. Reload the page.");
+    if (row.link_id || row.counterparty || row.reimbursed_by) return fail("Something else was saved together with this one. Change it under Entries.");
+    await updateEntry(user, id, { ...(account_id === undefined ? {} : { account_id }), ...(amount === undefined ? {} : { amount: round2(amount) }) });
   } catch (e) {
     return fail((e as Error).message);
   }
   refresh();
-  return { ok: true, message: `${account.name} adjusted` };
+  return { ok: true };
+}
+
+// ---------- balance check ----------
+
+export type BalanceResult = {
+  id: number;
+  actual: number; // what the bank shows
+  counted: number; // what the entries add up to
+  gap: number;
+  last: string | null; // the day it was last right
+  logged: number; // entries on this account since then
+  clues: Clue[];
+};
+type Asked = { id: number; actual: number; found?: number }; // found: how far apart they were at first, before you fixed anything
+
+async function compare(user: string, acc: AccountsState, list: Asked[]): Promise<BalanceResult[]> {
+  const [entries, checks] = await Promise.all([getEntries(user, acc.accounts), getChecks(user)]);
+  const last = lastChecks(entries, checks);
+  const results = list.map(({ id, actual }) => {
+    const rows = entries.filter((e) => e.account_id === id);
+    const counted = round2(rows.reduce((s, e) => s + e.amount, 0));
+    const since = last.get(id)?.at ?? null;
+    return { id, actual: round2(actual), counted, gap: round2(actual - counted), last: since && dateOf(since), logged: rows.filter((e) => !since || (e.created_at ?? "") > since).length, since };
+  });
+  const others = results.filter((r) => r.gap).map(({ id, gap }) => ({ id, gap }));
+  const day = (iso: string) => formatDate(iso).replace(/ \d{4}$/, "");
+  return results.map(({ since, ...r }) => ({
+    ...r,
+    clues: findClues({ account: acc.accounts.find((a) => a.id === r.id)!, gap: r.gap, since, others, entries, accounts: acc.accounts, today: todayISO(), fmt: (n) => formatCurrency(n, user), day }),
+  }));
+}
+
+/** Compares what the bank shows with what the entries add up to. Accounts that match are remembered as checked. */
+export async function checkBalancesAction(list: Asked[]): Promise<ActionResult & { results?: BalanceResult[] }> {
+  const user = await requireUser();
+  const acc = await getAccounts(user);
+  const asked = list.filter((x) => Number.isFinite(x.actual) && acc.accounts.some((a) => a.id === x.id && a.kind !== "receivable"));
+  if (!asked.length) return fail("Enter what your bank or app shows.");
+  try {
+    const results = await compare(user, acc, asked);
+    // Compared again after fixing something else: the ones that matched the first time (found = 0) are already remembered.
+    const match = asked.filter((x) => x.found !== 0 && results.some((r) => r.id === x.id && !r.gap));
+    await saveChecks(user, match.map((x) => ({ account_id: x.id, actual: round2(x.actual), found: round2(x.found ?? 0), apart: 0 })));
+    if (match.length) refresh();
+    return { ok: true, results };
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+}
+
+/**
+ * Ends a check that still has a difference. correct: adds a one-sided correction, which changes the balance but isn't income
+ * or spending. Otherwise it's only remembered how far apart they were.
+ */
+export async function closeCheckAction(list: (Asked & { correct: boolean })[]): Promise<ActionResult> {
+  const user = await requireUser();
+  const acc = await getAccounts(user);
+  const asked = list.filter((x) => Number.isFinite(x.actual) && acc.accounts.some((a) => a.id === x.id && a.kind !== "receivable"));
+  if (!asked.length) return fail("Pick a valid account.");
+  try {
+    const { transfer } = await getSystemCategories();
+    if (!transfer) return fail("Transfer category is missing. Run the accounts migration first.");
+    const rows: EntryRow[] = [];
+    const checks = [];
+    for (const { id, actual, found, correct } of asked) {
+      const gap = round2(actual - (await accountBalance(user, id)));
+      if (correct && gap) rows.push({ item: `Balance adjustment · ${accountName(acc, id)}`, entry_date: todayISO(), category_id: transfer.id, amount: gap, note: "balance adjustment", payment_method: null, account_id: id, link_id: randomUUID() });
+      checks.push({ account_id: id, actual: round2(actual), found: round2(found ?? gap), apart: correct ? 0 : gap });
+    }
+    await insertEntries(user, rows);
+    await saveChecks(user, checks);
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  refresh();
+  return { ok: true };
 }
 
 // ---------- friends: settle up ----------
