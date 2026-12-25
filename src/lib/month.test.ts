@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { accountBalances, monthStats, spendingByCategory } from "./stats.ts";
-import { comparable, dueDay, leftToSpend, paceSeries, stillToCome } from "./month.ts";
+import { comparable, dueDay, leftToSpend, paceSeries, stillToCome, untilPayday } from "./month.ts";
 import { entry } from "./testing.ts";
 import type { Account } from "./types.ts";
 
@@ -91,4 +91,45 @@ test("pace: running total per day, stops at today, budget line reaches the full 
   assert.equal(p[30].pace, 310_000);
   assert.deepEqual([p[0].last, p[1].last, p[30].last], [0, 7_000, null]); // February has 28 days
   assert.equal(paceSeries(e, 310_000, "2026-02", "2026-03-04")[27].spent, 7_000); // a finished month is complete
+});
+
+const account = (id: number, name: string, kind: Account["kind"] = "bank"): Account => ({ id, user_id: "u", name, kind, archived: false, sort_order: id });
+const mine = [account(1, "Daily"), account(2, "Wallet", "ewallet"), account(3, "Salary"), account(4, "Pot", "savings")];
+const salary = { id: 1, user_id: "u", item: "Salary", category_id: 1, amount: 5_000_000, account_id: 3, to_account_id: null, hour: 15, day_of_month: 31, note: "", payment_method: null, active: true, last_run_month: "2026-02" };
+const move = { kind: "transfer" as const, category_id: 8, category_name: "Transfer" };
+// 1 to 24 March: a balance of 3 million, then 100.000 a day from the daily account
+const spent = (extra: Parameters<typeof entry>[0][] = []) => [
+  entry({ ...move, item: "Starting balance", entry_date: "2026-03-01", amount: 3_000_000, note: "opening balance", link_id: "o" }),
+  ...Array.from({ length: 24 }, (_, i) => entry({ entry_date: `2026-03-${String(i + 1).padStart(2, "0")}`, amount: -100_000 })),
+  ...extra.map(entry),
+];
+
+test("until payday: what the account you live from can take per day, next to what it usually loses", () => {
+  assert.deepEqual(untilPayday(spent(), mine, [salary], "2026-03-25"), { account: "Daily", balance: 600_000, date: "2026-03-31", days: 7, perDay: 85_714, usual: 100_000, dry: "2026-03-31" });
+  // with a bit more in it, it lasts
+  assert.deepEqual(untilPayday(spent([{ entry_date: "2026-03-20", amount: 400_000, is_income: true }]), mine, [salary], "2026-03-25")?.dry, null);
+  // this month's salary is in: the next one is a month away
+  assert.equal(untilPayday(spent(), mine, [{ ...salary, last_run_month: "2026-03" }], "2026-03-25")?.date, "2026-04-30");
+});
+
+test("until payday: topping up a wallet is money gone, moving it to your savings or being corrected isn't a usual day", () => {
+  const legs = (id: number, to: number, amount: number, more = {}) => [{ ...move, entry_date: "2026-03-10", amount: -amount, link_id: `t${id}`, ...more }, { ...move, entry_date: "2026-03-10", amount, link_id: `t${id}`, account_id: to, ...more }];
+  const usual = (extra: Parameters<typeof entry>[0][]) => untilPayday(spent(extra), mine, [salary], "2026-03-25")?.usual;
+  assert.equal(usual(legs(1, 2, 240_000)), 110_000);
+  assert.equal(usual(legs(2, 4, 240_000)), 100_000);
+  assert.equal(usual(legs(3, 3, 240_000)), 100_000);
+  assert.equal(usual([...legs(5, 3, 240_000), { entry_date: "2026-03-10", amount: -230_000, link_id: "t5", account_id: 3 }]), 110_000); // …unless it was to pay for something there
+  assert.equal(usual([...legs(6, 3, 240_000), { entry_date: "2026-03-10", amount: -24_000, link_id: "t6" }]), 101_000); // a fee isn't that
+  assert.equal(usual(legs(4, 99, 240_000, { counterparty: "Budi" })), 100_000); // he pays it back
+  assert.equal(usual([{ ...move, entry_date: "2026-03-10", amount: -240_000, link_id: "a", note: "balance adjustment" }]), 100_000);
+});
+
+test("until payday: says nothing when it can't know", () => {
+  assert.equal(untilPayday(spent(), mine, [], "2026-03-25"), null); // no payday
+  assert.equal(untilPayday(spent(), mine, [{ ...salary, active: false }], "2026-03-25"), null);
+  assert.equal(untilPayday(spent(), mine, [salary], "2026-03-31"), null); // it's today
+  assert.equal(untilPayday(spent([{ entry_date: "2026-03-20", amount: -700_000 }]), mine, [salary], "2026-03-25"), null); // nothing left to divide
+  assert.equal(untilPayday(spent().map((e, i) => ({ ...e, account_id: (i % 3) + 1 })), mine, [salary], "2026-03-25"), null); // no single account you live from
+  assert.equal(untilPayday(spent().slice(0, 8), mine, [salary], "2026-03-08"), null); // too few entries to know which one it is
+  assert.equal(untilPayday(spent().map((e) => ({ ...e, account_id: 4 })), mine, [salary], "2026-03-25"), null); // savings
 });

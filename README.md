@@ -50,6 +50,8 @@ After checking the app works, run `003_lock_down_public_key.sql`. That removes a
 - **Login lockout**: 5 wrong passwords from the same network, or 20 from anywhere, locks that user for 15 minutes.
 - **Install on phone**: Chrome menu → Install app, or Safari Share → Add to Home Screen. Long-press the icon for "Add entry".
 
+- **Until payday** (Home): when you have a recurring income and one account pays for most things, the hero says what that account can take per day until the money comes in, and what usually leaves it (average of the last four weeks, `untilPayday` in `src/lib/month.ts`). Budgets are what you planned; this is what's there.
+
 ## Split bills, dinas and savings (update 5)
 
 Run `supabase/migrations/005_split_dinas_savings.sql` once, **before** deploying this version. It only adds things: two account kinds (`savings` and the hidden `receivable`), four optional columns on `entries`, and one database function (`ems_apply`) that makes multi-row changes all-or-nothing. The previous app version keeps working on the updated database.

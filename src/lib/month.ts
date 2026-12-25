@@ -1,7 +1,7 @@
 // "How am I doing this month": what's left to spend, what's still to come, and the pace. Pure helpers, tested in month.test.ts.
 import { statDate } from "./stats.ts";
 import type { Budget, Recurring } from "./plan.ts";
-import type { Entry } from "./types.ts";
+import type { Account, Entry } from "./types.ts";
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -65,6 +65,61 @@ export function stillToCome(rules: Recurring[], today: string): StillToCome {
     bills: items.reduce((s, i) => s + Math.max(-i.amount, 0), 0),
     items,
   };
+}
+
+const addDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
+
+export type UntilPayday = {
+  account: string; // the one you pay most things from
+  balance: number;
+  date: string; // payday
+  days: number; // from today up to and including payday
+  perDay: number; // what it can take per day until then
+  usual: number | null; // what left it per day in the last four weeks; null = too short to say
+  dry: string | null; // the day it's empty at that pace, if that's no later than payday
+};
+
+/**
+ * Real money instead of budgets: does the account you live from last until your next recurring income?
+ * null when there's no payday, or no single account that pays for most things.
+ */
+export function untilPayday(entries: Entry[], accounts: Account[], rules: Recurring[], today: string): UntilPayday | null {
+  const month = today.slice(0, 7);
+  const [y, m] = month.split("-").map(Number);
+  const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+  const paydays = rules.filter((r) => r.active && r.amount > 0 && !r.to_account_id).map((r) => {
+    const at = (r.last_run_month ?? "") < month ? month : next;
+    return `${at}-${String(dueDay(r, at)).padStart(2, "0")}`;
+  });
+  const date = paydays.sort()[0];
+  if (!date || date <= today) return null;
+
+  const kindOf = new Map(accounts.map((a) => [a.id, a.kind]));
+  const from = addDays(today, -28);
+  const paid = entries.filter((e) => isSpending(e) && e.amount < 0 && e.entry_date >= from && ["bank", "ewallet", "cash"].includes(kindOf.get(e.account_id!) ?? ""));
+  const uses = new Map<number, number>();
+  for (const e of paid) uses.set(e.account_id!, (uses.get(e.account_id!) ?? 0) + 1);
+  const [id, n] = [...uses].sort((a, b) => b[1] - a[1])[0] ?? [0, 0];
+  if (n < 10 || n * 2 < paid.length) return null;
+  const rows = entries.filter((e) => e.account_id === id);
+  const balance = round2(rows.reduce((s, e) => s + e.amount, 0));
+  if (balance <= 0) return null;
+
+  // What left it: spending, and topping up a wallet or paying from another account. Not what you moved to another bank
+  // account to keep, or what friends will pay back.
+  const to = new Map(entries.filter((e) => e.kind === "transfer" && e.link_id && e.amount > 0).map((e) => [e.link_id, e.account_id]));
+  const bought = new Set(entries.filter((e) => isSpending(e) && e.link_id && to.get(e.link_id) === e.account_id).map((e) => e.link_id));
+  const topUp = (e: Entry) => e.kind === "transfer" && !e.counterparty && to.has(e.link_id) && (bought.has(e.link_id) || ["ewallet", "cash", "points"].includes(kindOf.get(to.get(e.link_id)!) ?? ""));
+  const gone = (e: Entry) => e.amount < 0 && (e.kind === "normal" || topUp(e));
+  const start = rows.reduce((min, e) => (e.entry_date < min ? e.entry_date : min), today);
+  const since = start > from ? start : from;
+  const span = daysBetween(since, today); // today isn't over yet
+  const usual = span < 10 ? null : Math.round(rows.filter((e) => gone(e) && e.entry_date >= since && e.entry_date < today).reduce((s, e) => s - e.amount, 0) / span);
+
+  const days = daysBetween(today, date) + 1;
+  const dry = usual && balance / usual < days ? addDays(today, Math.floor(balance / usual)) : null;
+  return { account: accounts.find((a) => a.id === id)!.name, balance, date, days, perDay: Math.floor(balance / days), usual, dry };
 }
 
 export type PacePoint = {

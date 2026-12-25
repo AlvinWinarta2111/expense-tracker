@@ -360,7 +360,7 @@ table.entries input[type="checkbox"] { accent-color: var(--green); width: 15px; 
 .balance-hero { align-items: stretch; }
 .hero-main { flex: 1; min-width: 0; }
 .hero-main p + p { margin-top: 6px; }
-.hero-main p b { color: #fff; }
+.hero-main p b { color: #fff; white-space: nowrap; }
 .hero-main p a { text-decoration: underline; }
 .hero-bar { position: relative; height: 8px; border-radius: 99px; background: #ffffff26; margin: 12px 0 14px; max-width: 560px; }
 .hero-bar span { display: block; height: 100%; border-radius: 99px; background: #a9d1b5; }

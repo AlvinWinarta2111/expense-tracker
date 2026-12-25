@@ -5,7 +5,7 @@ import { toActivity } from "@/lib/activity";
 import { formContext } from "@/lib/context";
 import { getAccounts, getCategories, getEntries, todayISO } from "@/lib/data";
 import { ACCOUNT_KIND_COLORS, categoryColor, formatCurrency, formatDate, monthLabel, shiftMonth } from "@/lib/format";
-import { comparable, daysInMonth, leftToSpend, paceSeries, stillToCome } from "@/lib/month";
+import { comparable, daysInMonth, leftToSpend, paceSeries, stillToCome, untilPayday } from "@/lib/month";
 import { catchUpRecurring, getBudgets, getRecurring } from "@/lib/plan";
 import { awaitingOffice } from "@/lib/reimburse";
 import { owedByPerson } from "@/lib/split";
@@ -57,7 +57,10 @@ export default async function OverviewPage() {
   // Only bills that come out of a budget: the rest was never part of what's left.
   const billsDue = stillToCome(data.recurring.filter((r) => budgets.some((b) => b.category_id === r.category_id)), today).bills;
   const left = leftToSpend(entries, budgets, today, billsDue);
-  const lastDay = formatDate(`${month}-${String(daysInMonth(month)).padStart(2, "0")}`).replace(/ \d{4}$/, "");
+  const dayMonth = (iso: string) => formatDate(iso).replace(/ \d{4}$/, "");
+  const lastDay = dayMonth(`${month}-${String(daysInMonth(month)).padStart(2, "0")}`);
+  const pay = untilPayday(entries, accounts.accounts, data.recurring, today);
+  const about = (n: number) => money(n >= 10_000 ? Math.floor(n / 1000) * 1000 : n);
 
   // Money by where it sits
   const balances = accounts.accounts.length ? accountBalances(entries, accounts.accounts, month) : null;
@@ -92,8 +95,16 @@ export default async function OverviewPage() {
   const recent: typeof activity = [];
   for (const d of activity) if (recent.reduce((s, x) => s + x.rows.length, 0) < 4) recent.push(d);
 
+  // Budgets say what you planned. This says what's really there, in the account you pay most things from.
+  const payday = pay && (
+    <p>
+      {pay.account} has {money(pay.balance)} until payday ({dayMonth(pay.date)}): <b>{about(pay.perDay)} a day</b>.
+      {pay.usual !== null && (pay.dry ? <> At your usual {about(pay.usual)} it&apos;s empty around <b>{dayMonth(pay.dry)}</b>.</> : <> Your usual is {about(pay.usual)}.</>)}
+    </p>
+  );
+
   const nextIncome = come.items.filter((i) => i.amount > 0);
-  const incomeNote = nextIncome.length === 1 ? `${nextIncome[0].item}, ${formatDate(nextIncome[0].date).replace(/ \d{4}$/, "")}` : "recurring income";
+  const incomeNote = nextIncome.length === 1 ? `${nextIncome[0].item}, ${dayMonth(nextIncome[0].date)}` : "recurring income";
   // Payday can be the last day of the month, so "saved" would look alarming for weeks. Count what's due, and say so.
   const savedWithDue = cur.saved + come.income - come.bills;
 
@@ -120,12 +131,14 @@ export default async function OverviewPage() {
                 {left.perDay === null && left.perDayAfter !== null ? `, or ${money(left.perDayAfter)} a day` : ""}.
               </p>
             )}
+            {payday}
           </div>
         ) : (
           <div className="hero-main">
             <div className="section-kicker">Current balance</div>
             <div className="balance-value">{money(entries.reduce((s, e) => s + e.amount, 0))}</div>
             <p>Across {entries.length.toLocaleString("en")} entries since {formatDate(entries[0].entry_date)}. <Link href="/plan">Set budgets</Link> to see what&apos;s left to spend each month.</p>
+            {payday}
           </div>
         )}
         {groups.length > 0 && (
