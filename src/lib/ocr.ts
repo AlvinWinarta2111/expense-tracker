@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { decode } from "jpeg-js";
 import { InferenceSession, Tensor } from "onnxruntime-node";
+import type { Tint } from "./billline.ts";
 import { alignBoxes, findBoxes, flip, type Box, type TextPiece } from "./textlines.ts";
 
 const FIND_SIDE = 832; // short side of the photo while looking for text…
@@ -68,6 +69,23 @@ function strip(photo: Photo, b: Box): Strip {
   return { width, data: out };
 }
 
+/** Whether the text on a strip is clearly green or red. Its edges show what's behind the text. */
+function tintOf({ width, data }: Strip): Tint | undefined {
+  const size = width * HEIGHT;
+  const at = (i: number) => [data[2 * size + i], data[size + i], data[i]]; // red, green, blue
+  const behind = [0, 0, 0];
+  for (let x = 0; x < width; x++) for (const y of [0, 1, HEIGHT - 2, HEIGHT - 1]) at(y * width + x).forEach((v, c) => (behind[c] += v / (4 * width)));
+  const far = Float32Array.from({ length: size }, (_, i) => at(i).reduce((d, v, c) => d + Math.abs(v - behind[c]), 0));
+  const least = 0.7 * far.reduce((a, b) => Math.max(a, b), 0);
+  const ink = [0, 0, 0];
+  let n = 0;
+  for (let i = 0; i < size; i++) if (far[i] > least) at(i).forEach((v, c) => (ink[c] += v)), n++;
+  const [r, g, b] = ink.map((v) => v / n / 2); // the difference between two of them is now between 0 and 1
+  if (!(Math.max(r, g, b) - Math.min(r, g, b) > 0.2)) return undefined;
+  if (g > r && g > b) return b - r < 0.8 * (g - r) ? "green" : undefined; // not blue-green
+  return r > g && r > b && Math.abs(g - b) < 0.3 * (r - Math.min(g, b)) ? "red" : undefined; // not orange or purple
+}
+
 /** Reads strips of text. sure: how certain it is, going by its least certain digit when there are digits. */
 async function readStrips(strips: Strip[]): Promise<{ text: string; sure: number }[]> {
   const { read, chars } = await load();
@@ -125,6 +143,7 @@ export async function readText(jpeg: Uint8Array): Promise<TextPiece[]> {
   const score = (r: typeof trial) => r.reduce((s, x) => s + x.sure * x.text.length, 0);
   const upright = score(trial.slice(0, some.length)) >= score(trial.slice(some.length)) ? boxes : boxes.map(flip);
 
-  const texts = await readStrips(upright.map((b) => strip(photo, b)));
-  return upright.map((b, i) => ({ ...b, ...texts[i] })).filter((p) => p.text && p.sure > 0.3);
+  const strips = upright.map((b) => strip(photo, b));
+  const texts = await readStrips(strips);
+  return upright.map((b, i) => ({ ...b, ...texts[i], tint: /\d/.test(texts[i].text) ? tintOf(strips[i]) : undefined })).filter((p) => p.text && p.sure > 0.3);
 }

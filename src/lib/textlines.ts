@@ -1,10 +1,11 @@
 // Where the text is in a photo, and which pieces belong on the same printed line.
 // Pure geometry, no AI and no images, tested in textlines.test.ts.
-import type { Row } from "./bill.ts";
+import type { Row, Tint } from "./billline.ts";
 
 /** A piece of text: its centre, its size along and across the reading direction, and that direction (a unit vector). */
 export type Box = { cx: number; cy: number; w: number; h: number; ux: number; uy: number };
-export type TextPiece = Box & { text: string; sure: number };
+/** tint: the text is green or red. Some bank apps only show by colour whether money came in or went out. */
+export type TextPiece = Box & { text: string; sure: number; tint?: Tint };
 
 type Point = [number, number];
 
@@ -231,7 +232,7 @@ export function toRows(pieces: TextPiece[]): { rows: Row[]; areas: Box[] } {
   return {
     rows: lines.map((l) => ({
       h: l.h / width,
-      cells: l.parts.map(({ f }) => ({ text: f.p.text, x0: across(f.x - f.p.w / 2, l.v), x1: across(f.x + f.p.w / 2, l.v), sure: f.p.sure })),
+      cells: l.parts.map(({ f }) => ({ text: f.p.text, x0: across(f.x - f.p.w / 2, l.v), x1: across(f.x + f.p.w / 2, l.v), sure: f.p.sure, ...(f.p.tint && { tint: f.p.tint }) })),
     })),
     areas: lines.map((l) => {
       const [a, b] = [l.parts[0].f, l.parts.at(-1)!.f];

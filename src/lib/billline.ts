@@ -2,7 +2,8 @@
 // Plain rules, no AI. Used by bill.ts, tested in bill.test.ts.
 
 /** One piece of text. x0 and x1: where it starts and ends across the bill (0 = left edge, 1 = right edge). */
-export type Cell = { text: string; x0: number; x1: number; sure: number };
+export type Cell = { text: string; x0: number; x1: number; sure: number; tint?: Tint };
+export type Tint = "green" | "red";
 /** One printed line, left to right. h = height of the text. */
 export type Row = { cells: Cell[]; h: number };
 
@@ -146,7 +147,7 @@ export function labelOf(text: string): Label {
 
 // ---------- dates and names ----------
 
-const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, mei: 5, jun: 6, jul: 7, aug: 8, agu: 8, ags: 8, agt: 8, sep: 9, oct: 10, okt: 10, nov: 11, dec: 12, des: 12 };
+export const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, mei: 5, jun: 6, jul: 7, aug: 8, agu: 8, ags: 8, agt: 8, sep: 9, oct: 10, okt: 10, nov: 11, dec: 12, des: 12 };
 
 /** The date on the bill, if it's believable: not in the future and at most a year ago. */
 export function findDate(texts: string[], today: string): string | null {

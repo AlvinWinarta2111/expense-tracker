@@ -130,6 +130,20 @@ Run `supabase/migrations/006_balance_checks.sql` once. It only adds two tables. 
 - Tap an account's name to see everything on it with the balance after each line, like a bank statement.
 - The rules are in `src/lib/gap.ts`. It asks, it never changes anything by itself.
 
+## A screenshot of your bank's list (update 8)
+
+Take a screenshot of the list of transactions in your bank or e-wallet app and pick it with the picture button on Home, or with **Read a screenshot of the list** when a balance doesn't match. It's read on your own server like a bill, and compared with your entries on that account:
+
+- **Not logged yet**: ticked, with a name, a category and the day filled in. A transfer to or from another account of yours is added as a move. Daily interest is added as one amount.
+- **Logged with another amount**: one tap to correct it.
+- **Only in here**: you logged it on this account, but the bank doesn't show it.
+
+Nothing is saved until you tap **Add these**, and there's an Undo. It remembers what you call each shop, and a second screenshot can be added when the list is long.
+
+It goes by layout, not by app: amounts under each other, and lines that are close together. That was tested on invented screens in 22 layouts, **not on real screenshots**, so check the first few. When one is read wrong, write it out in `src/lib/banklist.test.ts` first, then fix the rule in `banklist.ts`. `bankmatch.ts` decides what's logged already.
+
+Limits: transactions that failed are left out on purpose, and half a transaction at the edge of the screen may be missed. Yen accounts can't scan.
+
 ## Quick add, entries and backup
 
 - **Quick add** (Home and New entry): `maksi 35k gopay`, `taxi 180rb dinas`, `lunch 50k kemarin`, `+ bonus 500k`. It knows your account names, and brings back the category and account you used last time for the same item. You always see what it understood before saving. Plain rules, no AI: `src/lib/quickadd.ts`.

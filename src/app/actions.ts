@@ -28,7 +28,9 @@ import {
   updateEntry,
   type EntryRow,
 } from "@/lib/data";
-import { getChecks, saveChecks } from "@/lib/checks";
+import { drafts, matchList, movements, pickAccount as pickBankAccount, type ListDraft, type Movement, type Seen } from "@/lib/bankmatch";
+import { getBankNames, getChecks, saveBankNames, saveChecks } from "@/lib/checks";
+import { formContext } from "@/lib/context";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { findClues, lastChecks, type Clue } from "@/lib/gap";
 import { planPayout } from "@/lib/reimburse";
@@ -279,20 +281,26 @@ export async function addEntryAction(_prev: ActionResult | null, form: FormData)
 }
 
 /** Several entries at once (the fields of each one's form). Either all of them are saved or none. */
-export async function addManyAction(entries: [string, string][][]): Promise<ActionResult> {
-  const user = await requireUser();
-  if (!entries.length || entries.length > 60) return fail("Add between 1 and 60 entries at a time.");
+async function saveMany(user: string, entries: [string, string][][]): Promise<number[] | string> {
+  if (entries.length > 100) return "That's a lot at once. Add at most 100 at a time.";
   const acc = await getAccounts(user);
   const rows: EntryRow[] = [];
   for (const fields of entries) {
     const form = new FormData();
     for (const [k, v] of fields) form.append(k, v);
-    const built = await entryRows(user, acc, form);
-    if (typeof built === "string") return fail(`${form.get("item") || "One of them"}: ${built}`);
-    rows.push(...built.rows);
+    const built = form.get("direction") === "Transfer" ? await moveRows(user, acc, form) : await entryRows(user, acc, form);
+    if (typeof built === "string") return `${form.get("item") || "One of them"}: ${built}`;
+    rows.push(...("rows" in built ? built.rows : built));
   }
+  return insertEntries(user, rows);
+}
+
+export async function addManyAction(entries: [string, string][][]): Promise<ActionResult> {
+  const user = await requireUser();
+  if (!entries.length) return fail("Nothing to add.");
   try {
-    const ids = await insertEntries(user, rows);
+    const ids = await saveMany(user, entries);
+    if (typeof ids === "string") return fail(ids);
     refresh();
     return { ok: true, ids };
   } catch (e) {
@@ -461,6 +469,18 @@ export async function updateAccountAction(_prev: ActionResult | null, form: Form
   return { ok: true, message: archive ? "Account archived" : "Account updated" };
 }
 
+/** The rows for moving money between two accounts, from the fields of a form. */
+async function moveRows(user: string, acc: AccountsState, form: FormData): Promise<EntryRow[] | string> {
+  const from = pickAccount(form.get("from_account_id"), acc);
+  const to = pickAccount(form.get("to_account_id"), acc);
+  const amount = money(form, "amount");
+  const date = String(form.get("entry_date") ?? "");
+  if (typeof from !== "number" || typeof to !== "number" || from === to) return "Pick two of your accounts.";
+  if (!amount || Number.isNaN(amount)) return "Enter an amount.";
+  if (!isDate(date)) return "Pick a valid date.";
+  return transferRows(user, { from, to, amount, date, item: `Transfer · ${accountName(acc, from)} → ${accountName(acc, to)}`, note: String(form.get("note") ?? "").trim() });
+}
+
 export async function transferAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
   const user = await requireUser();
   const acc = await getAccounts(user);
@@ -590,6 +610,74 @@ export async function closeCheckAction(list: (Asked & { correct: boolean })[]): 
   }
   refresh();
   return { ok: true };
+}
+
+// ---------- the list from your bank ----------
+
+export type Logged = { id: number; item: string; amount: number; date: string; category_id: number; alone: boolean }; // alone: nothing else was saved with it
+export type ListCheck = {
+  account_id: number;
+  counted: number; // what the entries add up to
+  logged: { row: number; as: Logged[] }[];
+  close: { row: number; as: Logged }[]; // logged with another amount
+  drafts: ListDraft[]; // not logged yet
+  only: Logged[]; // logged on this account, but the bank doesn't show it
+};
+
+/** Puts transactions from a screenshot next to the entries of one account. Without an account it finds out which one it is. */
+export async function matchListAction(rows: Seen[], head: string, accountId: number | null): Promise<ActionResult & { check?: ListCheck }> {
+  const user = await requireUser();
+  const clean = rows.slice(0, 300).filter((r) => Number.isFinite(r.amount) && r.amount && (r.date === null || isDate(r.date)));
+  if (clean.length !== rows.length) return fail("This list couldn't be compared. Try the screenshot again.");
+  try {
+    const acc = await getAccounts(user);
+    if (!acc.accounts.some((a) => a.kind !== "receivable")) return fail("Add an account first (Accounts), so there's something to compare with.");
+    const [entries, categories, names] = await Promise.all([getEntries(user, acc.accounts), getCategories(), getBankNames(user)]);
+    const context = formContext(entries, acc.accounts);
+    const today = todayISO();
+    const id = accountId ?? pickBankAccount(clean, head, entries, acc.accounts, context.defaultAccountId, today, names);
+    const account = acc.accounts.find((a) => a.id === id && a.kind !== "receivable");
+    if (!account) return fail("Pick a valid account.");
+
+    const start = entries.find((e) => e.account_id === account.id && e.item.startsWith("Starting balance · "))?.entry_date ?? null;
+    const result = matchList(clean, movements(entries, account.id), start, today, names);
+    const logged = ({ entry: e, amount }: Movement): Logged => ({ id: e.id, item: e.item.replace(/^Transfer · /, ""), amount, date: e.entry_date, category_id: e.category_id, alone: !e.link_id && !e.counterparty && !e.reimbursed_by });
+    return {
+      ok: true,
+      check: {
+        account_id: account.id,
+        counted: round2(entries.filter((e) => e.account_id === account.id).reduce((s, e) => s + e.amount, 0)),
+        logged: result.rows.flatMap((r, row) => (r.state === "logged" ? [{ row, as: r.with.map(logged) }] : [])),
+        close: result.rows.flatMap((r, row) => (r.state === "close" ? [{ row, as: logged(r.with[0]) }] : [])),
+        drafts: drafts(clean, result.rows, { account, accounts: acc.accounts, categories, memory: context.memory, names, user, today }),
+        only: result.only.map(logged),
+      },
+    };
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+}
+
+/** Adds what was missing (all or nothing), and remembers what you call the shops in the list. */
+export async function saveListAction(entries: [string, string][][], names: { name: string; item: string; category_id: number }[]): Promise<ActionResult> {
+  const user = await requireUser();
+  let ids: number[] = [];
+  try {
+    if (entries.length) {
+      const saved = await saveMany(user, entries);
+      if (typeof saved === "string") return fail(saved);
+      ids = saved;
+    }
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  try {
+    await saveBankNames(user, names.slice(0, 300).filter((n) => n.name && n.item && Number.isInteger(n.category_id)));
+  } catch (e) {
+    console.error("Remembering shop names failed:", (e as Error).message); // the entries are in, and that's what counts
+  }
+  refresh();
+  return { ok: true, ids };
 }
 
 // ---------- friends: settle up ----------

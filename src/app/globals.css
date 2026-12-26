@@ -683,3 +683,38 @@ a.cat-name:hover { text-decoration: underline; }
   .check-list input, .gap-move input, .gap-move select { font-size: 16px; }
   .check-same { width: 44px; height: 44px; }
 }
+
+/* ---------- the list from your bank ---------- */
+.list-from { display: flex; align-items: center; gap: 12px; padding: 0 22px 12px; font-size: 12px; color: var(--muted); }
+.list-from select { border: 1px solid var(--line); background: var(--paper); border-radius: 9px; padding: 8px 10px; font-size: 13px; font-weight: 700; color: var(--ink); min-width: 0; }
+.list-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 22px 18px; transition: opacity .15s; }
+.list-body[aria-busy="true"] { opacity: .55; }
+.list-body > .section-kicker { margin: 20px 0 0; }
+.list-body > .clue-list { margin-top: 9px; }
+.list-new { list-style: none; margin: 0; padding: 0; }
+.list-new > li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
+.list-new > li:first-child { border-top: 0; padding-top: 4px; }
+.list-new > li > input { width: 20px; height: 20px; margin: 8px 0 0; accent-color: var(--green); }
+.list-new > li.off > div { opacity: .5; }
+.list-new .scan-strip { border: 1px solid var(--line); }
+.list-name { display: flex; align-items: center; gap: 12px; }
+.list-name input { flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 9px 10px; font-size: 13px; font-weight: 700; color: var(--ink); }
+.list-name .amount { font-size: 14px; font-weight: 600; }
+.list-name b { flex: 1; min-width: 0; font-size: 13px; padding: 10px 0; overflow-wrap: anywhere; }
+.list-new .quick-fields { margin-top: 7px; display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.list-new .quick-fields .chip-button { grid-column: 1 / -1; justify-self: start; }
+.list-new .quick-fields input { border: 1px solid var(--line); background: var(--paper); border-radius: 9px; padding: 7px 10px; font-size: 13px; color: var(--ink); }
+.list-new small { display: block; margin-top: 6px; font-size: 11px; line-height: 1.45; color: var(--muted); }
+.list-new small.ask { color: #6d4716; font-weight: 600; }
+.list-body .extras { margin-top: 18px; }
+.list-logged { list-style: none; margin: 0; padding: 0; }
+.list-logged li { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 12px; }
+.list-logged small { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); }
+.scan-two label { cursor: pointer; flex: 0 0 auto; }
+.scan-two label.waiting { opacity: .55; pointer-events: none; }
+@media (max-width: 760px) {
+  .list-from { padding: 0 18px 10px; }
+  .list-body { padding: 2px 18px 16px; }
+  .list-from select, .list-name input, .list-new .quick-fields input { font-size: 16px; }
+  .scan-two label { min-height: 44px; }
+}

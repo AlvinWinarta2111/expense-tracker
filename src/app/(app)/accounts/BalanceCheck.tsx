@@ -1,15 +1,17 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { AlertCircle, ArrowLeftRight, Check, CheckCircle2, Plus, Scale } from "lucide-react";
-import { addManyAction, checkBalancesAction, closeCheckAction, deleteEntriesAction, patchEntryAction, transferAction, type ActionResult, type BalanceResult } from "@/app/actions";
+import { AlertCircle, ArrowLeftRight, Check, CheckCircle2, Images, Plus, Scale } from "lucide-react";
+import { checkBalancesAction, closeCheckAction, transferAction, type ActionResult, type BalanceResult } from "@/app/actions";
+import { ClueRow, moveForm } from "@/components/ClueRow";
 import { Shell } from "@/components/Modal";
 import { QuickAdd } from "@/components/QuickAdd";
+import type { ScanJob } from "@/components/scan";
+import { ScanButton } from "@/components/ScanButton";
+import { ScanSheet } from "@/components/ScanSheet";
 import { attempt } from "@/components/submit";
 import type { FormContext } from "@/lib/context";
 import { currencyFor, formatCurrency, formatDate, formatNumber } from "@/lib/format";
-import type { Clue, Fix } from "@/lib/gap";
 import type { AccountBalance } from "@/lib/stats";
 import type { AccountsState, Category } from "@/lib/types";
 
@@ -36,15 +38,6 @@ function toNumber(text: string, user: string): number | null {
   const { thousands, decimal } = currencyFor(user);
   const n = Number(text.split(thousands).join("").replace(decimal, "."));
   return /\d/.test(text) && Number.isFinite(n) ? n : null;
-}
-
-function moveForm(from: number | string, to: number | string, amount: number, date: string): FormData {
-  const form = new FormData();
-  form.set("from_account_id", String(from));
-  form.set("to_account_id", String(to));
-  form.set("amount", String(amount));
-  form.set("entry_date", date);
-  return form;
 }
 
 /** Type what your bank shows. Matches are remembered; for a difference it looks for the cause, and you fix it here. */
@@ -166,6 +159,7 @@ type GapProps = Pick<Props, "user" | "accounts" | "categories" | "context" | "to
 /** One account that's off: what could explain it, and ways to put it right. */
 function Gap({ r, name, user, accounts, categories, context, today, busy, fix, onCorrect, onSaved }: GapProps) {
   const [tool, setTool] = useState<"add" | "move" | null>(null);
+  const [job, setJob] = useState<ScanJob | null>(null); // a screenshot of the list in the bank app
   const money = (n: number) => formatCurrency(n, user);
   const more = r.gap > 0;
   const others = accounts.accounts.filter((a) => a.id !== r.id && a.kind !== "receivable");
@@ -189,6 +183,7 @@ function Gap({ r, name, user, accounts, categories, context, today, busy, fix, o
       </p>
       {r.clues.length > 0 && <ul className="clue-list">{r.clues.map((c, i) => <ClueRow key={i} clue={c} {...{ user, accounts, categories, today, busy, fix }} account={r.id} />)}</ul>}
       <div className="chip-row">
+        {user !== "jpy" && <ScanButton any onScan={setJob} className="chip-button strong"><Images size={13} /> Read a screenshot of the list</ScanButton>}
         <button type="button" className="chip-button" aria-pressed={tool === "add"} onClick={() => setTool(tool === "add" ? null : "add")}><Plus size={13} /> Add what&apos;s missing</button>
         {others.length > 0 && <button type="button" className="chip-button" aria-pressed={tool === "move"} onClick={() => setTool(tool === "move" ? null : "move")}><ArrowLeftRight size={13} /> {more ? "Came from another account" : "Went to another account"}</button>}
         <button type="button" className="chip-button" disabled={busy} onClick={onCorrect}><Scale size={13} /> Just correct it</button>
@@ -201,44 +196,7 @@ function Gap({ r, name, user, accounts, categories, context, today, busy, fix, o
           <button type="button" className="secondary-button" disabled={busy || !moved || moved < 0} onClick={move}>Add</button>
         </div>
       )}
+      {job && <ScanSheet user={user} known={[]} canSplit={false} job={job} onDone={() => setJob(null)} onClose={() => { setJob(null); onSaved(); }} bank={{ accounts, categories, today, account: r.id, onDone: () => { setJob(null); onSaved(); } }} />}
     </section>
-  );
-}
-
-function ClueRow({ clue, account, user, accounts, categories, today, busy, fix }: Pick<GapProps, "user" | "accounts" | "categories" | "today" | "busy" | "fix"> & { clue: Clue; account: number }) {
-  const [asking, setAsking] = useState(false);
-  const f: Fix = clue.fix;
-  const nameOf = (id: number) => accounts.accounts.find((a) => a.id === id)?.name ?? "";
-  const remove = (id: number) => fix(() => deleteEntriesAction([id]));
-  const add = (x: Extract<Fix, { do: "add" }>) => {
-    const spending = categories.filter((c) => !c.is_income);
-    const category = x.category_id ?? (x.moneyIn ? categories.find((c) => c.is_income) : spending.find((c) => /living|admin|fee|bank/i.test(c.name)) ?? spending[0])?.id;
-    fix(() => addManyAction([[["item", x.item], ["entry_date", "today"], ["category_id", String(category)], ["direction", x.moneyIn ? "Income" : "Expense"], ["amount", String(x.amount)], ["account_id", String(account)]]]));
-  };
-  const transfer = (x: Extract<Fix, { do: "transfer" }>) => fix(() => transferAction(null, moveForm(x.from, x.to, x.amount, today)));
-
-  return (
-    <li>
-      <span className="recent-copy"><b>{clue.title}</b><small>{clue.why}</small></span>
-      {f.do === "open" ? (
-        <Link className="chip-button strong" href={f.href}>Open</Link>
-      ) : asking ? null : (
-        <button
-          type="button"
-          className="chip-button strong"
-          disabled={busy}
-          onClick={() => (f.do === "delete" || (f.do === "move" && f.to === null) ? setAsking(true) : f.do === "move" ? fix(() => patchEntryAction(f.id, { account_id: f.to! })) : f.do === "amount" ? fix(() => patchEntryAction(f.id, { amount: f.amount })) : f.do === "add" ? add(f) : transfer(f))}
-        >
-          {f.do === "delete" ? "Delete one" : f.do === "move" ? (f.to === null ? "Yes, this one" : `Move to ${nameOf(f.to)}`) : f.do === "amount" ? `Make it ${formatCurrency(Math.abs(f.amount), user)}` : f.do === "add" ? "Add it" : "Add this move"}
-        </button>
-      )}
-      {asking && (f.do === "delete" || f.do === "move") && (
-        <div className="chip-row tight">
-          {f.do === "move" && accounts.accounts.filter((a) => a.id !== account && a.kind !== "receivable").map((a) => <button key={a.id} type="button" className="chip-button" disabled={busy} onClick={() => fix(() => patchEntryAction(f.id, { account_id: a.id }))}>{a.name}</button>)}
-          <button type="button" className="chip-button strong" disabled={busy} onClick={() => remove(f.id)}>{f.do === "move" ? "It never happened, delete it" : "Yes, delete it"}</button>
-          <button type="button" className="chip-button" onClick={() => setAsking(false)}>Cancel</button>
-        </div>
-      )}
-    </li>
   );
 }

@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, CheckCircle2, GripVertical, ImageIcon, Pencil, Plus, Trash2, Undo2, Users, X } from "lucide-react";
+import { BankList, type BankProps, type ListPage } from "@/components/BankList";
+import { PhotoStrip } from "@/components/PhotoStrip";
 import { ScanButton } from "@/components/ScanButton";
 import type { Photo, Scan, ScanJob } from "@/components/scan";
 import type { BillItem } from "@/lib/bill";
 import { forget, give, giveRest, has, left, ME, part, portions, take, tally, tap, toSplit, type Claim, type Person } from "@/lib/claims";
 import { currencyFor, formatCurrency } from "@/lib/format";
 import { cleanName, personKey, resolveSplit } from "@/lib/split";
-import type { Box } from "@/lib/textlines";
 
 const COLORS = ["#1f5a45", "#D98A2B", "#3F7FBF", "#C0619F", "#7A6BC9", "#2E9C8A", "#D24B60", "#6b1f2a"]; // the app's own category colours
 
@@ -20,48 +21,61 @@ type Props = {
   scan?: Scan; // or a bill that was read earlier, to change who had what
   onDone: (scan: Scan) => void;
   onClose: () => void;
+  /** Also takes a screenshot of the list of transactions in a bank app. Without this everything is read as a bill. */
+  bank?: BankProps;
 };
 
-/** A scanned bill, from "Reading…" to who had what. */
-export function ScanSheet({ job: first, scan: before, onClose, ...rest }: Props) {
+/** A scanned bill, from "Reading…" to who had what. Or the list from your bank, to what isn't logged yet. */
+export function ScanSheet({ job: first, scan: before, onClose, bank, ...rest }: Props) {
   const [job, setJob] = useState(first);
   const [photo, setPhoto] = useState<Photo | null>(before?.photo ?? null);
   const [scan, setScan] = useState<Scan | null>(before ?? null);
+  const [page, setPage] = useState<ListPage | null>(null);
+  const [asList, setAsList] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const changed = useRef(false);
-  const close = () => (!changed.current || window.confirm("Close without using this? Who had what isn't kept.")) && onClose();
+  const close = () => (asList || !changed.current || window.confirm("Close without using this? Who had what isn't kept.")) && onClose();
 
   useEffect(() => {
     if (!job) return;
     let current = true;
     setError(null);
     setPhoto(null);
+    setPage(null);
+    setAsList(false);
     job.photo.then((p) => current && setPhoto(p), () => {});
     Promise.all([job.photo, job.result]).then(
       ([p, r]) => {
         if (!current) return;
-        if (r.bill.items.length) setScan({ ...r, photo: p, people: [{ id: ME, name: "You" }], claims: r.bill.items.map(() => null) });
-        else setError("No prices found. Lay the bill flat, get close enough to fill the photo, and keep your shadow off it.");
+        const items = r.bill.items.length > 0;
+        if (items) setScan({ bill: r.bill, areas: r.areas, photo: p, people: [{ id: ME, name: "You" }], claims: r.bill.items.map(() => null) });
+        if (bank && r.list) setPage({ list: r.list, areas: r.areas, photo: p });
+        if (bank && r.list && (r.isList || !items)) setAsList(true);
+        else if (!items) setError(bank?.account ? "No transactions found. Take a screenshot of the list in your bank app, with the amounts in view." : "No prices found. Lay the bill flat, get close enough to fill the photo, and keep your shadow off it.");
       },
       (e: Error) => current && setError(e.message),
     );
     return () => {
       current = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job]);
 
+  const showList = asList && page && bank;
   return (
     <div className="overlay">
-      <div className="composer-card scan-sheet" role="dialog" aria-modal="true" aria-label="Scanned bill">
+      <div className="composer-card scan-sheet" role="dialog" aria-modal="true" aria-label={showList ? "List from your bank" : "Scanned bill"}>
         <div className="composer-head">
           <div>
-            <div className="section-kicker">Scanned bill</div>
-            <h2>{scan ? scan.bill.merchant || "Who had what?" : error ? "That didn't work" : "Reading the bill…"}</h2>
+            <div className="section-kicker">{showList ? "From your bank app" : bank?.account ? "Your bank's list" : "Scanned bill"}</div>
+            <h2>{showList ? "What isn't logged yet?" : scan ? scan.bill.merchant || "Who had what?" : error ? "That didn't work" : bank?.account ? "Reading the list…" : "Reading the bill…"}</h2>
           </div>
           <button type="button" className="icon-button" onClick={close} aria-label="Close"><X size={18} /></button>
         </div>
-        {scan ? (
-          <WhoHadWhat {...rest} start={scan} onChange={() => (changed.current = true)} />
+        {showList ? (
+          <BankList {...bank} user={rest.user} first={page} onBill={scan && !bank.account ? () => setAsList(false) : undefined} />
+        ) : scan ? (
+          <WhoHadWhat {...rest} start={scan} onChange={() => (changed.current = true)} onList={page && (scan.bill.off || !scan.bill.totalSure) ? () => setAsList(true) : undefined} />
         ) : (
           <div className="scan-wait" aria-busy={!error}>
             <div className="scan-preview">{photo && <img src={photo.url} alt="Your photo" />}{!error && <span className="scan-beam" />}</div>
@@ -87,7 +101,7 @@ export function ScanSheet({ job: first, scan: before, onClose, ...rest }: Props)
 /** hold: a finger on an item, not moving yet. pull: about to drag. slide: over the squares; off = it takes items away. */
 type Gesture = { kind: "hold" | "pull" | "slide" | "drag"; item: number; id: number; x: number; y: number; done: Set<number>; off: boolean; timer?: number };
 
-function WhoHadWhat({ user, known, canSplit, start, onDone, onChange }: Omit<Props, "job" | "scan" | "onClose"> & { start: Scan; onChange: () => void }) {
+function WhoHadWhat({ user, known, canSplit, start, onDone, onChange, onList }: Omit<Props, "job" | "scan" | "onClose" | "bank"> & { start: Scan; onChange: () => void; onList?: () => void }) {
   const [scan, setScan] = useState(start);
   const [active, setActive] = useState<string>(start.people.at(-1)!.id); // whose items you're tapping: a person, or "all"
   const [past, setPast] = useState<Pick<Scan, "people" | "claims">[]>([]);
@@ -318,6 +332,7 @@ function WhoHadWhat({ user, known, canSplit, start, onDone, onChange }: Omit<Pro
             {friends && <span className="scan-grip" aria-hidden><GripVertical size={16} /></span>}
           </li>
         ))}
+        {onList && <li className="scan-extra"><span>Is this a list from your bank app? <button type="button" className="link-button" onClick={onList}>Compare it with your entries</button></span></li>}
         {bill.extra !== 0 && (
           <li className="scan-extra"><span>{bill.extra > 0 ? "Tax, service and fees" : "Discount, minus fees"}{friends ? " · spread by what everyone had" : ""}</span><span className="amount">{bill.extra > 0 ? "+" : ""}{money(bill.extra)}</span></li>
         )}
@@ -435,43 +450,4 @@ function FixPrices({ user, scan, onDone, onCancel }: { user: string; scan: Scan;
       </div>
     </>
   );
-}
-
-/** The part of the photo a line was read from, straightened. */
-function PhotoStrip({ photo, areas }: { photo: Photo; areas: Box[] }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  const tall = areas.reduce((s, a) => s + a.h * 1.9, 0);
-  const wide = Math.max(...areas.map((a) => a.w * 1.04), 1);
-  useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas || !areas.length) return;
-    let current = true;
-    const img = new Image();
-    img.onload = () => {
-      const ctx = canvas.getContext("2d");
-      if (!ctx || !current) return;
-      const scale = canvas.width / wide;
-      let y = 0;
-      for (const a of areas) {
-        const h = a.h * 1.9 * scale;
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(0, y, canvas.width, h);
-        ctx.clip();
-        // Photo → strip: move the middle of the line to the middle of the strip, then turn it level.
-        ctx.translate(canvas.width / 2, y + h / 2);
-        ctx.scale(scale, scale);
-        ctx.transform(a.ux, -a.uy, a.uy, a.ux, 0, 0);
-        ctx.drawImage(img, -a.cx, -a.cy, photo.width, photo.height);
-        ctx.restore();
-        y += h;
-      }
-    };
-    img.src = photo.url;
-    return () => {
-      current = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  return areas.length ? <canvas ref={ref} className="scan-strip" width={680} height={Math.round((680 / wide) * tall)} aria-hidden /> : null;
 }
