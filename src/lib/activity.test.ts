@@ -119,3 +119,10 @@ test("the balance after each line, like on a bank statement", () => {
   // the split bill (88.000 mine, 77.000 Budi's) left the bank as one payment of 165.000
   assert.deepEqual(balanceAfter(rows, 1), { 20: 500_000, 5: 495_000, 1: 330_000, 4: 320_000 });
 });
+
+test("a friend paid for it: your spending, tagged and locked, no money moved", () => {
+  const [day] = toActivity([entry({ item: "Uena", amount: -43_000, account_id: OWED, counterparty: "Alfi", note: "paid by Alfi" })], [OWED]);
+  assert.deepEqual(day.rows.map((r) => [r.title, r.amount, r.tone, r.tags]), [["Uena", -43_000, "out", ["Paid by Alfi"]]]);
+  assert.match(day.rows[0].locked!, /Alfi paid for this/);
+  assert.equal(day.spent, 43_000);
+});

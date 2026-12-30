@@ -168,3 +168,16 @@ test("a day or an account said first counts for everything after it", () => {
   // a day at the end only belongs to the last one, like when you say it
   assert.deepEqual(parts("maksi 16rb, kopi 20rb kemarin").map((x) => x[2]), ["03-10", "03-09"]);
 });
+
+test("a friend paid: 'dibayarin', 'paid by', 'ditalangin', known names keep their spelling", () => {
+  const d = q("uena 43k dibayarin alfi");
+  assert.deepEqual([d.item, d.amount, d.paidBy, d.category_id], ["Uena", 43_000, "Alfi", 2]);
+  assert.equal(q("kopi 20k paid by budi").paidBy, "Budi");
+  const s = q("makan 50k ditalangin kak sari");
+  assert.deepEqual([s.item, s.paidBy], ["Makan", "Kak Sari"]);
+  assert.deepEqual([q("americano 20k dibayarin sama budi gopay").item, q("americano 20k dibayarin sama budi gopay").paidBy], ["Americano", "Budi"]);
+  // a treat isn't a debt, money in isn't paid by anyone, and the word alone isn't a name
+  assert.equal(q("makan 50k ditraktir budi").paidBy, null);
+  assert.equal(q("+ refund 40k dibayarin budi").paidBy, null);
+  assert.equal(q("lunch 35k gopay").paidBy, null);
+});

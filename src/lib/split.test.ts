@@ -172,3 +172,16 @@ test("messages list who pays what, ready to paste", () => {
     "Budi: Rp 50.000\n\n• Dinner (2026-01-05): Rp 60.000\n• Paid back (2026-01-06): -Rp 10.000",
   );
 });
+
+test("a friend paying you back by buying you something: one row in Owed to me, in a spending category", () => {
+  const entries = [
+    ...bill("a", "Janjiw", "2026-01-02", "Alfi", 43_500),
+    row({ item: "Uena", entry_date: "2026-01-03", kind: "normal", category_id: 2, amount: -43_000, counterparty: "Alfi", note: "paid by Alfi" }),
+  ];
+  const [alfi] = owedByPerson(entries, [99]);
+  assert.equal(alfi.balance, 500);
+  assert.deepEqual(alfi.lines.map((l) => [l.label, l.amount]), [["Janjiw", 43_500], ["Uena", -43_000]]);
+  // When they paid more than they owed, you owe them the difference.
+  const more = [...entries, row({ item: "Americano", entry_date: "2026-01-04", kind: "normal", category_id: 2, amount: -20_000, counterparty: "alfi" })];
+  assert.equal(owedByPerson(more, [99])[0].balance, -19_500);
+});

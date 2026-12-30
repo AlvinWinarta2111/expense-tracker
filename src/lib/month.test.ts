@@ -133,3 +133,11 @@ test("until payday: says nothing when it can't know", () => {
   assert.equal(untilPayday(spent().slice(0, 8), mine, [salary], "2026-03-08"), null); // too few entries to know which one it is
   assert.equal(untilPayday(spent().map((e) => ({ ...e, account_id: 4 })), mine, [salary], "2026-03-25"), null); // savings
 });
+
+test("pages open on this month, not on a month that only has a booking ahead", async () => {
+  const { defaultMonth } = await import("./stats.ts");
+  assert.equal(defaultMonth(["2027-01", "2026-12", "2026-11"], "2026-12-30"), "2026-12");
+  assert.equal(defaultMonth(["2027-01", "2026-11"], "2026-12-30"), "2026-11"); // nothing logged this month yet
+  assert.equal(defaultMonth(["2027-02", "2027-01"], "2026-12-30"), "2027-01"); // only future months: the nearest
+  assert.equal(defaultMonth([], "2026-12-30"), undefined);
+});

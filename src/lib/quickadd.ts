@@ -63,6 +63,7 @@ export type QuickDraft = {
   reimbursable: boolean;
   split: boolean;
   friends: string[];
+  paidBy: string | null; // "dibayarin alfi": a friend paid, often to pay you back
 };
 
 // Whole month names only, so "1 martabak" and "1 sepatu" aren't dates.
@@ -183,6 +184,21 @@ function takeFriends(text: string, people: string[]): { text: string; split: boo
 const SPLIT = /\b(?:split|patungan)\b/i;
 
 /**
+ * "uena 43k dibayarin alfi", "paid by alfi", "ditalangin bang jun": a friend paid for it. Names you've used before may
+ * have spaces; a new name is one word. Treats ("ditraktir") aren't debts, so they aren't read as this.
+ */
+function takePaidBy(text: string, people: string[]): { text: string; name: string | null } {
+  const m = /\b(?:di ?bayar(?:in|kan)|ditalang(?:in)?|paid by|covered by)\b(?:\s+(?:sama|ama|oleh|by))?\s+/i.exec(text);
+  if (!m) return { text, name: null };
+  const tail = text.slice(m.index + m[0].length);
+  const known = [...people].sort((a, b) => b.length - a.length).find((p) => new RegExp(`^${escape(p)}(?!\\w)`, "i").test(tail));
+  const word = known ?? /^[a-z][a-z'.-]*/i.exec(tail)?.[0];
+  if (!word) return { text, name: null };
+  const name = known ?? capital(word);
+  return { text: `${text.slice(0, m.index)} ${tail.slice(word.length)}`, name };
+}
+
+/**
  * "maksi 16rb, kopi 20rb" is two entries, and so are two lines. A comma only counts when both sides have an amount of
  * their own, so "nasi, ayam 35rb" stays one. A day or account said first ("kemarin: …") goes for everything after it.
  */
@@ -230,7 +246,8 @@ export function parseQuick(input: string, ctx: QuickContext): QuickDraft | null 
   const dinasRe = /\b(?:di\s+)?(?:reimburse(?:d|ment)?|reimb|dinas)\b(?:\s+(?:kantor|office))?/gi;
   const reimbursable = dinasRe.test(acc.text);
   const withoutDinas = acc.text.replace(dinasRe, " ");
-  const f = takeFriends(withoutDinas.trim() ? withoutDinas : acc.text, ctx.people);
+  const pb = takePaidBy(withoutDinas.trim() ? withoutDinas : acc.text, ctx.people);
+  const f = takeFriends(pb.text, ctx.people);
   const raw = f.text.replace(/\s+(?=[\s,;])/g, "").replace(/\s+/g, " ").replace(/^[\s,.;:-]+|[\s,.;:-]+$/g, "");
 
   const key = keyOf(raw);
@@ -264,5 +281,6 @@ export function parseQuick(input: string, ctx: QuickContext): QuickDraft | null 
     reimbursable: reimbursable && !income,
     split: f.split && !income,
     friends: income ? [] : f.friends,
+    paidBy: income ? null : pb.name,
   };
 }

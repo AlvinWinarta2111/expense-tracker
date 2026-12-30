@@ -5,6 +5,7 @@ import { balanceAfter, filterEntries, toActivity, type EntryFilter } from "@/lib
 import { formContext } from "@/lib/context";
 import { getAccounts, getCategories, getEntries, todayISO } from "@/lib/data";
 import { formatCurrency } from "@/lib/format";
+import { defaultMonth } from "@/lib/stats";
 import { catchUpRecurring } from "@/lib/plan";
 import { DataError, EmptyState, PageHeader } from "@/components/ui";
 import { EntryList } from "@/components/EntryList";
@@ -49,7 +50,7 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
   const q = params.q?.trim() ?? "";
   const filtering = Boolean(q || params.category || params.account || params.type);
   // Without a search you see one month; a search goes through all of them unless you pick one.
-  const month = params.month && (params.month === "all" || months.includes(params.month)) ? params.month : filtering ? "all" : months[0];
+  const month = params.month && (params.month === "all" || months.includes(params.month)) ? params.month : filtering ? "all" : defaultMonth(months, todayISO()) ?? months[0];
   const filter: EntryFilter = {
     q,
     month: month === "all" ? undefined : month,

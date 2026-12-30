@@ -201,6 +201,28 @@ async function entryRows(user: string, acc: AccountsState, form: FormData): Prom
   const split = splitBill(b.gross, points, shares);
   if (typeof split === "string") return split;
 
+  // "A friend paid for this" (often how friends pay you back): no money moves through your accounts.
+  // One row in "Owed to me": what they owed you goes down (or you now owe them), and it's your spending.
+  const paidBy = b.direction === "Expense" ? cleanName(String(form.get("paid_by") ?? "")) : "";
+  if (paidBy) {
+    if (!acc.ready) return "A friend paying needs accounts. Run the accounts migration first.";
+    if (shares.length || points || cashback || topup || form.get("reimbursable") === "on") return `When ${paidBy} paid, leave out splitting, points, cashback, top-up and dinas.`;
+    let owedTo;
+    try {
+      owedTo = await ensureReceivable(user, acc);
+      if (!acc.accounts.includes(owedTo)) acc.accounts.push(owedTo);
+    } catch (e) {
+      return `Couldn't set up "Owed to me": ${(e as Error).message}. Run supabase/migrations/005_split_dinas_savings.sql first.`;
+    }
+    return {
+      rows: [{ item: b.item, entry_date: b.entry_date, category_id: b.category_id, amount: -b.gross, note: b.note || `paid by ${paidBy}`, payment_method: b.pm, account_id: owedTo.id, counterparty: paidBy }],
+      saved: {
+        item: b.item, amount: -b.gross, gross: b.gross, category: String(form.get("category_name") ?? ""), date: b.entry_date, payment_method: b.pm,
+        account: `Paid by ${paidBy}`, cashback: 0, cashbackAccount: null, points: 0, pointsAccount: null, topup: 0, topupAccount: null, others: [], reimbursable: false,
+      },
+    };
+  }
+
   // Everything saved by one action shares a link_id, so deleting any of it deletes all of it.
   const link = cashback || points || topup || shares.length ? randomUUID() : undefined;
   const common = { entry_date: b.entry_date, link_id: link };
@@ -703,8 +725,12 @@ export async function settleUpAction(_prev: ActionResult | null, form: FormData)
   if (Number.isNaN(received)) return fail("Amount received must be a number.");
   if (!isDate(date)) return fail("Pick a valid date.");
 
+  // "Bought me something": they paid you back with food or a drink instead of a transfer. No account moves.
+  const inKind = form.get("via") === "thing";
+  const what = String(form.get("what") ?? "").trim().slice(0, 200);
+  if (inKind && (!what || received <= 0)) return fail(received <= 0 ? "Enter what it cost." : "What did they buy you?");
   const into = pickAccount(form.get("account_id"), acc);
-  if (received !== 0 && (typeof into !== "number" || receivables.some((r) => r.id === into))) return fail("Pick the account the money went into.");
+  if (!inKind && received !== 0 && (typeof into !== "number" || receivables.some((r) => r.id === into))) return fail("Pick the account the money went into.");
 
   try {
     // Recomputed here, not trusted from the form.
@@ -724,7 +750,11 @@ export async function settleUpAction(_prev: ActionResult | null, form: FormData)
     const common = { entry_date: date, link_id: link, counterparty: person, payment_method: null };
     const rows: EntryRow[] = [];
 
-    if (plan.received !== 0) {
+    if (inKind) {
+      const cat = categories.find((c) => c.id === Number(form.get("thing_category_id")) && !c.is_income && (c.kind ?? "normal") === "normal");
+      if (!cat) return fail("Pick a category for what they bought you.");
+      rows.push({ ...common, item: what, category_id: cat.id, amount: -plan.received, note: note || `paid by ${person}`, account_id: owedTo.id });
+    } else if (plan.received !== 0) {
       const route = plan.received > 0 ? `${person} → ${accountName(acc, into as number)}` : `${accountName(acc, into as number)} → ${person}`;
       const t = { ...common, item: `Settle up · ${route}`, category_id: transfer.id, note };
       rows.push({ ...t, amount: -plan.received, account_id: owedTo.id }, { ...t, amount: plan.received, account_id: into as number });

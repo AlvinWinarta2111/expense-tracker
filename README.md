@@ -63,6 +63,7 @@ Run `supabase/migrations/005_split_dinas_savings.sql` once, **before** deploying
 | Budi sends Rp 195.000 (**Owed to me → They paid**) | Owed to me −195.000 → Bank +195.000 (Transfer) |
 | …and you let the Rp 5.000 go | Owed to me −5.000 in a spending category (it becomes your spending) |
 | Sari owed Rp 72.000 but sent Rp 72.500 | Owed to me −72.500 → Bank +72.500 · Owed to me +500 (Income), or keep the 500 as "you owe Sari" |
+| Budi pays you back by buying your lunch, Rp 43.000 (**They paid → Bought me something**, quick add `lunch 43k dibayarin budi`, or **A friend paid for this** on the form) | Owed to me −43.000 in Food (counterparty Budi). No account moves: what Budi owes goes down and the lunch is your spending. With nothing owed, you now owe Budi |
 
 - Only your part counts as spending and against budgets. Friends' parts sit in the hidden **Owed to me** account until they pay.
 - Three ways to split: evenly, by order (type menu prices; tax, service, delivery and discounts are spread in proportion) or exact amounts. Parts always add up to exactly the bill.

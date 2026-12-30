@@ -29,6 +29,7 @@ export type Draft = {
   split?: boolean;
   friends?: string[];
   payment?: "Card" | "Cash" | null; // yen
+  paidBy?: string | null; // a friend paid for this (often how they pay you back)
   scan?: Scan; // a scanned bill, with who had what
 };
 
@@ -134,6 +135,9 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
         : { ...NO_SPLIT, friends: (draft?.friends ?? []).map((name) => ({ name, value: "" })) },
   );
   const [splitOpen, setSplitOpen] = useState(Boolean(shares?.length || draft?.split));
+  // "A friend paid for this": no account pays; it goes against what they owe you (add mode only).
+  const [paidByOn, setPaidByOn] = useState(Boolean(draft?.paidBy));
+  const [paidBy, setPaidBy] = useState(draft?.paidBy ?? "");
   const [scan, setScan] = useState(draft?.scan);
   const [rescan, setRescan] = useState(false); // changing who had what
   const [cashback, setCashback] = useState("");
@@ -210,6 +214,8 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
         setTopup("");
         setSplit(NO_SPLIT);
         setSplitOpen(false);
+        setPaidByOn(false);
+        setPaidBy("");
         setScan(undefined);
       }
       onDone?.(state);
@@ -221,8 +227,9 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
   const showAccounts = accounts.ready;
   const isExpense = direction === "Expense";
   const hasAccounts = accounts.ready && list.length > 0; // splitting and paybacks move money through an account
-  const showExtras = accounts.ready && !entry && isExpense;
-  const showSplit = hasAccounts && isExpense && splittable && !entry?.counterparty;
+  const friendPaid = paidByOn && !entry && isExpense && hasAccounts;
+  const showExtras = accounts.ready && !entry && isExpense && !friendPaid;
+  const showSplit = hasAccounts && isExpense && splittable && !entry?.counterparty && !friendPaid;
   const nameOf = (id: string) => list.find((a) => String(a.id) === id)?.name ?? "Unassigned";
 
   const gross = num(amount);
@@ -299,7 +306,14 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
             ))}
           </select>
         </label>
-        {showAccounts && (
+        {friendPaid && (
+          <label className="field">
+            Who paid?
+            <input name="paid_by" list="ems-paid-by" placeholder="Name" maxLength={60} value={paidBy} onChange={(e) => setPaidBy(e.target.value)} required />
+            <datalist id="ems-paid-by">{people.map((p) => <option key={p} value={p} />)}</datalist>
+          </label>
+        )}
+        {showAccounts && !friendPaid && (
           <label className="field">
             {isExpense ? "Paid from" : "Received into"}
             <AccountSelect name="account_id" accounts={list} value={mainAcc} onChange={(v) => { picked.current.account = true; setMainAcc(v); }} />
@@ -352,7 +366,17 @@ export function EntryForm({ user, categories, accounts, today, action, entry, sh
 
       {showSplit && <SplitBill user={user} gross={gross} cashPart={round2(gross - pt)} state={split} onChange={setSplit} people={people} open={splitOpen} onToggle={setSplitOpen} onItems={scan && (() => setRescan(true))} />}
 
-      {hasAccounts && isExpense && !entry?.counterparty && (
+      {hasAccounts && isExpense && !entry && (
+        <label className="check-card">
+          <input type="checkbox" checked={paidByOn} onChange={(e) => setPaidByOn(e.target.checked)} />
+          <span>
+            <b>A friend paid for this</b>
+            <small>{friendPaid && paidBy.trim() ? `No money leaves your accounts. It comes off what ${paidBy.trim()} owes you, or you'll owe them.` : "E.g. they paid you back by buying your food. No money leaves your accounts."}</small>
+          </span>
+        </label>
+      )}
+
+      {hasAccounts && isExpense && !entry?.counterparty && !friendPaid && (
         <label className="check-card">
           {entry?.reimbursed_by ? (
             <input type="checkbox" checked disabled readOnly />

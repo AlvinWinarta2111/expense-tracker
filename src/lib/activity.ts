@@ -108,8 +108,13 @@ export function toActivity(entries: Entry[], receivableIds: number[], all: Entry
     const tags = [];
     if (e.reimbursable) tags.push(e.reimbursed_by ? "Dinas · paid back" : "Dinas · awaiting");
     if (e.month !== e.entry_date.slice(0, 7)) tags.push(`Counts in ${monthName(e.month)}`);
+    // A friend paid for it (quick add "dibayarin …", or Settle up → Bought me something). "Let go" rows come from Settle up too.
+    const paidBy = Boolean(e.counterparty) && e.amount < 0 && !e.item.startsWith("Let go ·");
+    if (paidBy) tags.push(`Paid by ${e.counterparty}`);
     const locked = e.counterparty
-      ? `Came from settling up with ${e.counterparty}. Delete it and settle up again.`
+      ? paidBy
+        ? `${e.counterparty} paid for this. To change it, delete it and add it again.`
+        : `Came from settling up with ${e.counterparty}. Delete it and settle up again.`
       : payout
         ? "Part of an office payout. Undo the payout to change it."
         : null;

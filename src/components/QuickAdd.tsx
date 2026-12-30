@@ -52,11 +52,11 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
 
   /** What a piece of text means, with your corrections, and what's still missing. */
   function read(part: string, ctx: QuickContext, fixed: Fix = {}) {
-    const d = { ...parseQuick(part, ctx)!, ...fixed, ...(hasAccounts ? {} : { friends: [], reimbursable: false }) };
+    const d = { ...parseQuick(part, ctx)!, ...fixed, ...(hasAccounts ? {} : { friends: [], reimbursable: false, paidBy: null }) };
     const cat = categories.find((c) => c.id === d.category_id);
     const moneyIn = Boolean(d.moneyIn || cat?.is_income); // "+ refund 40k" in Shopping is money back into Shopping
     const split = d.friends.length && d.amount && !moneyIn ? resolveSplit({ mode: "even", included: true, mine: "", friends: d.friends.map((name) => ({ name, value: "" })) }, d.amount, d.amount) : null;
-    const missing = !d.item ? "Add what it was, e.g. lunch 35k." : !d.amount ? "Add the amount, e.g. 35k." : d.split && !hasAccounts ? "To split a bill, add an account first (Accounts)." : d.split && !d.friends.length ? "Who are you splitting with? Add names, or use More options." : split?.problem ?? null;
+    const missing = !d.item ? "Add what it was, e.g. lunch 35k." : !d.amount ? "Add the amount, e.g. 35k." : d.paidBy && (d.split || d.reimbursable) ? `${d.paidBy} paid: leave out split and dinas, or use More options.` : d.split && !hasAccounts ? "To split a bill, add an account first (Accounts)." : d.split && !d.friends.length ? "Who are you splitting with? Add names, or use More options." : split?.problem ?? null;
     return { part, d, cat, moneyIn, split, missing, sure: d.categorySure || Boolean(fixed.category_id) };
   }
   type Read = ReturnType<typeof read>;
@@ -92,6 +92,7 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
     ["direction", moneyIn ? "Income" : "Expense"],
     ["amount", String(d.amount)],
     ["account_id", d.account_id == null ? "" : String(d.account_id)],
+    ...(d.paidBy && !moneyIn ? [["paid_by", d.paidBy] as [string, string]] : []),
     ...(user === "jpy" ? [["payment_method", d.payment ?? "Cash"] as [string, string]] : []),
     ...(d.reimbursable && !moneyIn ? [["reimbursable", "on"] as [string, string]] : []),
     ...(split?.shares ?? []).flatMap((s): [string, string][] => [["share_name", s.name], ["share_amount", String(s.amount)]]),
@@ -155,7 +156,8 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
           <select className={x.sure ? "" : "check"} value={d.category_id} aria-label={many ? `Category of ${d.item}` : "Category"} onChange={(e) => correct({ category_id: Number(e.target.value) })}>
             {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
-          {accounts.ready && (
+          {d.paidBy && !moneyIn && <span className="chip">Paid by {d.paidBy}</span>}
+          {accounts.ready && !(d.paidBy && !moneyIn) && (
             <select value={d.account_id ?? ""} aria-label={many ? `Account of ${d.item}` : "Account"} onChange={(e) => correct({ account_id: e.target.value ? Number(e.target.value) : null })}>
               <option value="">Unassigned</option>
               {list.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
@@ -166,6 +168,7 @@ export function QuickAdd({ user, categories, accounts, today, context, initial =
         </div>
         {!x.sure && !many && <p className="form-hint">Not sure about the category, so check it.</p>}
         {moneyIn && cat && !cat.is_income && <p className="form-hint">Money back into {cat.name}: it lowers what you spent there.</p>}
+        {d.paidBy && !moneyIn && <p className="form-hint">No money leaves your accounts: it comes off what {d.paidBy} owes you (or you&apos;ll owe them).</p>}
         {split && !split.problem && (
           <p className="form-hint">Split evenly: you {formatCurrency(split.mine, user)}, {split.shares.map((s) => `${s.name} ${formatCurrency(s.amount, user)}`).join(", ")}.</p>
         )}

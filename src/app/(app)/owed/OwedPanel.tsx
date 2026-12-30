@@ -331,6 +331,11 @@ function SettleModal({
   const [amount, setAmount] = useState(String(Math.abs(owed)));
   const [into, setInto] = useState(String((accounts.find((a) => a.id === defaultAccountId) ?? accounts.find((a) => a.kind === "bank") ?? accounts[0])?.id ?? ""));
   const [choice, setChoice] = useState<"keep" | "close" | null>(null);
+  // How they paid you back: money into an account, or by buying you something (food, a drink).
+  const [via, setVia] = useState<"money" | "thing">("money");
+  const inKind = via === "thing" && !youOwe;
+  const foodCat = categories.find((c) => /food|makan|f&b/i.test(c.name)) ?? categories.find((c) => c.id === person.lastCategoryId) ?? categories[0];
+  const [thingCat, setThingCat] = useState(String(foodCat?.id ?? ""));
   const router = useRouter();
   useEffect(() => {
     if (state?.error) refreshIfOnline(router); // usually means the page was out of date: load the current amount
@@ -353,24 +358,47 @@ function SettleModal({
         <input type="hidden" name="amount" value={Number.isFinite(received) ? String(received) : ""} />
         <input type="hidden" name="resolve" value={resolve} />
         <input type="hidden" name="owed_shown" value={owed} />
+        <input type="hidden" name="via" value={inKind ? "thing" : "money"} />
         <div className="split-summary" style={{ marginTop: 0, marginBottom: 14 }}>
           <div className="head">
             <span>{owed >= 0 ? `${person.name} owes you` : `You owe ${person.name}`}</span>
             <b>{formatCurrency(Math.abs(owed), user)}</b>
           </div>
         </div>
+        {!youOwe && (
+          <div className="segmented" style={{ marginBottom: 14 }} role="radiogroup" aria-label="How they paid you back">
+            <label><input type="radio" checked={!inKind} onChange={() => setVia("money")} /><span>Sent money</span></label>
+            <label><input type="radio" checked={inKind} onChange={() => setVia("thing")} /><span>Bought me something</span></label>
+          </div>
+        )}
         <div className="form-grid">
+          {inKind && (
+            <label className="field span-2">
+              What did {person.name} buy you?
+              <input name="what" placeholder="e.g. Uena, Americano" maxLength={200} required />
+            </label>
+          )}
+          {inKind && (
+            <label className="field">
+              Category
+              <select name="thing_category_id" value={thingCat} onChange={(e) => setThingCat(e.target.value)}>
+                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>
+          )}
           <label className="field">
-            {youOwe ? `Amount you paid ${person.name}` : "Amount you received"}
+            {youOwe ? `Amount you paid ${person.name}` : inKind ? "What it cost" : "Amount you received"}
             <span className="amount-input">
               <em>{symbol}</em>
               <input type="number" inputMode="decimal" min={0} step="any" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
             </span>
           </label>
-          <label className="field">
-            {youOwe ? "Paid from" : "Went into"}
-            <AccountSelect name="account_id" accounts={accounts} value={into} onChange={setInto} allowUnassigned={false} />
-          </label>
+          {!inKind && (
+            <label className="field">
+              {youOwe ? "Paid from" : "Went into"}
+              <AccountSelect name="account_id" accounts={accounts} value={into} onChange={setInto} allowUnassigned={false} />
+            </label>
+          )}
           <label className="field">
             Date
             <input name="entry_date" type="date" defaultValue={today} required />
@@ -383,7 +411,9 @@ function SettleModal({
         <p className="form-hint">
           {youOwe
             ? `Enter exactly what you sent, so ${intoName}'s balance matches your bank. It isn't counted as spending.`
-            : `Enter exactly what arrived, so ${intoName}'s balance matches your bank. It isn't counted as income.`}
+            : inKind
+              ? `No money reaches your accounts. What ${person.name} owes goes down, and what they bought counts as your spending.`
+              : `Enter exactly what arrived, so ${intoName}'s balance matches your bank. It isn't counted as income.`}
         </p>
 
         {hasDiff && !youOwe && (
@@ -420,7 +450,8 @@ function SettleModal({
 
         {typeof plan !== "string" && (
           <div className="split-summary" style={{ marginTop: 14 }}>
-            {plan.received > 0 && <div className="in"><span>Into {intoName}</span><b>+{formatCurrency(plan.received, user)}</b></div>}
+            {plan.received > 0 && !inKind && <div className="in"><span>Into {intoName}</span><b>+{formatCurrency(plan.received, user)}</b></div>}
+            {plan.received > 0 && inKind && <div><span>Your spending ({categories.find((c) => String(c.id) === thingCat)?.name})</span><b>−{formatCurrency(plan.received, user)}</b></div>}
             {plan.received < 0 && <div><span>From {intoName}</span><b>−{formatCurrency(-plan.received, user)}</b></div>}
             {plan.letGo > 0 && <div><span>Counted as your spending</span><b>−{formatCurrency(plan.letGo, user)}</b></div>}
             {plan.extraIncome > 0 && <div className="in"><span>Counted as income</span><b>+{formatCurrency(plan.extraIncome, user)}</b></div>}
@@ -434,7 +465,7 @@ function SettleModal({
         <ErrorLine state={state} />
         <div className="form-actions">
           <button type="button" className="ghost-button" onClick={onClose}>Cancel</button>
-          <button type="submit" className="primary-button" disabled={pending || typeof plan === "string" || (received !== 0 && !into)}>
+          <button type="submit" className="primary-button" disabled={pending || typeof plan === "string" || (!inKind && received !== 0 && !into)}>
             <HandCoins size={15} /> {pending ? "Saving…" : "Save"}
           </button>
         </div>

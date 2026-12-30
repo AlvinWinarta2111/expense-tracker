@@ -62,6 +62,15 @@ export function allMonths(entries: Entry[]): string[] {
   return [...new Set(entries.map((e) => e.month))].sort().reverse();
 }
 
+/**
+ * Which month a page opens on: this month, or the latest one before it. An entry dated ahead (a booking for next
+ * month) mustn't make the page open on a month that has barely started. months: newest first.
+ */
+export function defaultMonth(months: string[], today: string): string | undefined {
+  const now = today.slice(0, 7);
+  return months.find((m) => m <= now) ?? months.at(-1);
+}
+
 export type AccountBalance = {
   account: Account | null; // null = "Unassigned" (entries logged before accounts existed, or without one)
   balance: number;

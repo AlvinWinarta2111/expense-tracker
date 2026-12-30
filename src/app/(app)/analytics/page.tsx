@@ -6,7 +6,7 @@ import { payoutLinks } from "@/lib/activity";
 import { formContext } from "@/lib/context";
 import { catchUpRecurring } from "@/lib/plan";
 import { formatCurrency, monthLabel } from "@/lib/format";
-import { allMonths, monthStats, monthlyTrend, spendingByCategory } from "@/lib/stats";
+import { allMonths, defaultMonth, monthStats, monthlyTrend, spendingByCategory } from "@/lib/stats";
 import { DataError, EmptyState, MetricCard, PageHeader } from "@/components/ui";
 import { CategoryChart, TrendChart } from "@/components/charts";
 import { MonthPicker } from "./MonthPicker";
@@ -32,7 +32,7 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pr
   }
 
   const months = allMonths(entries);
-  const month = requested && months.includes(requested) ? requested : months[0];
+  const month = requested && months.includes(requested) ? requested : defaultMonth(months, todayISO()) ?? months[0];
   const stats = monthStats(entries, month);
   const cats = spendingByCategory(entries, month).filter((c) => c.total > 0); // a category that got more back than it spent has no bar
   const trend = monthlyTrend(entries);
