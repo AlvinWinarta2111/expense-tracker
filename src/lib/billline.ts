@@ -124,14 +124,15 @@ export function labelOf(text: string): Label {
   if (at >= 0 && !hasAny(w.slice(0, at), [...CUT, ...TAX, ...FEE])) {
     // What comes right after it tells what it's the total of.
     const of = w.slice(at + 1).filter((x) => !list("harga biaya semua pesanan belanja untuk order bill amount").includes(x)).slice(0, 1);
+    const sub = like(w[at], "subtotal") || w[at - 1] === "sub" || (at === 1 && w[0] === "s");
     if (hasAny(of, GROUP)) return "group";
-    if (hasAny(of, COUNT)) return "count";
+    if (hasAny(of, COUNT)) return sub ? "subtotal" : "count"; // "Subtotal (3 menu)" is still a subtotal, also with no total under it
     if (hasAny(of, GIFT)) return "info"; // "Total Hemat", "Total Poin"
     if (hasAny(of, CUT)) return "discount";
     if (hasAny(of, [...TAX, ...FEE])) return "extra";
     if (hasAny(of, CASH)) return "cash";
     if (hasAny(of, METHOD)) return "paid";
-    return like(w[at], "subtotal") || w[at - 1] === "sub" || (at === 1 && w[0] === "s") || (["harga", "price"].includes(w[at]) && !has(["total"])) || hasAny(of, ["sebelum", "before"]) ? "subtotal" : "total";
+    return sub || (["harga", "price"].includes(w[at]) && !has(["total"])) || hasAny(of, ["sebelum", "before"]) ? "subtotal" : "total";
   }
   if (has(VOID)) return "void";
   if (has(CUT)) return "discount";
@@ -176,7 +177,8 @@ export function tidy(text: string): string {
     .replace(/^\W*(?:\d{4,}\s?[-.:]?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s?(?=\D*[a-z]{3})/i, "")
     // "G0reng", "CAPPUCC1NO", "Nas1"
     .replace(/(?<=[a-z]{2})[015](?=[a-z]{2})|(?<=\b[a-z])0(?=[a-z]{3})|(?<=\b[a-z]{3,})1\b/gi, (d) => (/[a-z]/.test(text) ? { 0: "o", 1: "i", 5: "s" } : { 0: "O", 1: "I", 5: "S" })[d]!)
-    .replace(/^[\s.,:;*+\-–•·=|_'"`~×¦]+|[\s.,:;*+\-–•·=|_'"`~×¦]+$/g, "");
+    .replace(/(?<=\d%)(?=[a-z])/gi, " ") // "45%Off - Egg n Cheese Combo"
+    .replace(/^[\s.,:;*+\-–•·=|_'"`~×¦<>‹›«»]+|[\s.,:;*+\-–•·=|_'"`~×¦<>‹›«»]+$/g, ""); // "‹" and "›" are arrows in an app
   return /[a-z]/.test(s) ? s : s.toLowerCase().replace(/(^|[\s(&/-])([a-z])/g, (_, a, b) => a + b.toUpperCase());
 }
 export const letters = (s: string) => s.replace(/[^a-z]/gi, "").length;
@@ -196,6 +198,7 @@ export const textOf = (row: Row) =>
     .replace(/^(\W*\d{1,2})\s?[xX×](?=[A-Z][a-z])/, "$1 × ") // "1xPaket"
     .replace(/(?<=[a-z]{2})(?<!\b(?:mi|ma|bo|si|fle|lu|re?mi|rela))x(?=\d{1,2}(?:\s|$))/g, " × ") // "Nasi Goreng Jawax2"
     .replace(/^(\W*\d{1,3})([a-z]{2,8}\.?)(?=\s?×\s)/i, "$1 $2") // "1pcs × 25,000"
+    .replace(/(\d[.,]\d{3})(?=[-−–]?(?:rp|idr)\.?\s?\d)/gi, "$1  ") // "Rp32.000Rp27.000": a crossed-out price right against the real one
     .replace(/(?<=^|\s)x[lI|](?=\s|$)/g, "× 1") // "x1" read as "xl"
     .replace(/(?<=[a-z]{2})(?=\d{1,3}[.,]\d{3}(?!\d))/gi, "  ") // "Kelapa Muda18.000"
     .replace(/(?<=\d)\s(?=[.,]\d{3}(?!\d))/g, "") // "24 .000"

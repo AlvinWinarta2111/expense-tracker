@@ -333,7 +333,15 @@ function WhoHadWhat({ user, known, canSplit, start, onDone, onChange, onList }: 
           </li>
         ))}
         {onList && <li className="scan-extra"><span>Is this a list from your bank app? <button type="button" className="link-button" onClick={onList}>Compare it with your entries</button></span></li>}
-        {bill.extra !== 0 && (
+        {bill.breakdown?.length ? (
+          // Delivery, fees and discounts as printed, then what was paid: each line can be checked against the screenshot.
+          <>
+            {bill.breakdown.map((x, k) => (
+              <li key={`fee${k}`} className="scan-extra fee"><span>{x.name}</span><span className="amount">{x.amount > 0 ? "+" : ""}{money(x.amount)}</span></li>
+            ))}
+            <li className="scan-extra fee sum"><span>Total{friends && bill.extra !== 0 ? ` · ${bill.extra > 0 ? "fees" : "discounts"} spread by what everyone had` : ""}</span><span className="amount">{money(bill.total)}</span></li>
+          </>
+        ) : bill.extra !== 0 && (
           <li className="scan-extra"><span>{bill.extra > 0 ? "Tax, service and fees" : "Discount, minus fees"}{friends ? " · spread by what everyone had" : ""}</span><span className="amount">{bill.extra > 0 ? "+" : ""}{money(bill.extra)}</span></li>
         )}
       </ul>
@@ -418,7 +426,8 @@ function FixPrices({ user, scan, onDone, onCancel }: { user: string; scan: Scan;
       const same = d.item && d.item.amount === num(d.amount);
       return { claim: d.claim, item: { name: d.name.trim() || "Item", qty: Math.max(1, Math.round(num(d.qty)) || 1), amount: num(d.amount), sure: true, rows: d.item?.rows ?? [], ...(same && d.item?.was !== undefined ? { was: d.item.was } : {}) } };
     });
-    onDone({ ...scan, bill: { ...scan.bill, items: next.map((n) => n.item), extra: num(extra), total: num(total), totalSure: true, off }, claims: next.map((n) => n.claim) });
+    const breakdown = num(extra) === scan.bill.extra ? scan.bill.breakdown : undefined; // changed by hand: the printed lines no longer add up to it
+    onDone({ ...scan, bill: { ...scan.bill, items: next.map((n) => n.item), extra: num(extra), total: num(total), totalSure: true, off, breakdown }, claims: next.map((n) => n.claim) });
   }
 
   return (

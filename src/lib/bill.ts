@@ -31,7 +31,11 @@ export type Bill = {
   totalSure: boolean; // false = no total on the bill (the items were added up), or it could be another amount
   off: number; // what the items are short of the total (0 = the bill adds up)
   paidWith: string | null; // the line that says how it was paid
+  breakdown?: { name: string; amount: number }[]; // the lines that make up `extra` as printed ("Ongkos kirim" 9.000, "Voucher" −15.000), only when they add up to it
 };
+
+/** It's a whole bill: the items, or the items with the fees and discounts under them, make the total. One amount that is the total proves nothing: a list from a bank can read like that. */
+export const addsUp = (b: Bill) => b.totalSure && !b.off && (b.items.length > 1 || b.extra !== 0);
 
 type Line = Piece & { i: number; row: Row; text: string; label: Label; percent: number | null; about: boolean; own: boolean; sure: number };
 
@@ -110,7 +114,7 @@ function linesOf(rows: Row[], texts: string[], bare: boolean): Line[] {
   // Where the column of amounts ends: a small number there is an amount too.
   const ends = rows.filter((_, i) => (bare ? figures(texts[i]).length : /[.,]\d{3}\W*$/.test(texts[i]) && amounts(texts[i]).length)).map((r) => r.cells.at(-1)!.x1).sort((a, b) => a - b);
   const edge = ends.length ? ends[Math.floor(ends.length / 2)] : null;
-  return rows.map((row, i) => {
+  const out: Line[] = rows.map((row, i) => {
     const text = texts[i];
     let label = labelOf(text);
     const atEdge = edge !== null && Math.abs(row.cells.at(-1)!.x1 - edge) < 0.04;
@@ -132,7 +136,20 @@ function linesOf(rows: Row[], texts: string[], bare: boolean): Line[] {
     const about = title || line || NOISE.test(text) || (priced(p) && !bare ? hasAny(name.slice(0, 1), HEADER) || /\b(?:telp|tlp|phone|npwp|no|nomor|wa)\W*$/i.test(p.full) : details);
     return { ...p, i, row, text, label, about, percent: percents.length === 1 ? percents[0] : null, own: p.marked || p.lead !== null, sure: Math.min(...row.cells.map((c) => c.sure)) };
   });
+  for (const l of out) {
+    const next = out[l.i + 1];
+    // A group order: who ordered sits above their dishes ("sarigymlover", "budi.santoso  Host"), next to a picture that may be read as a letter. Not part of a dish's name.
+    const who = l.row.cells.length > 1 && l.row.cells[0].text.trim().length <= 2 ? textOf({ ...l.row, cells: l.row.cells.slice(1) }) : l.text;
+    if (!priced(l) && HANDLE.test(who) && (/host\W*$/i.test(who) || (next && letters(next.full) > 2 && next.amount !== null))) l.about = true;
+    // "Rp88.180" with "Sudah termasuk pajak" under it is the total, also when a "Paid" stamp was read next to it.
+    if (next && TAX_IN.test(next.text) && l.amount !== null && l.amount > 0 && (!l.label || l.label === "paid") && !letters(l.full.replace(/\bpaid\b/i, ""))) l.label = "total";
+  }
+  return out;
 }
+
+const FEE_WORDS = [...CHARGE, ...CUT, ...list("pengemasan handling")];
+const HANDLE = /^\W{0,3}(?=[a-z0-9._]*(?:[._\d]|[a-z]{8}))[a-z][a-z0-9._]{2,29}(?:\s*\W?\s*Host)?\W{0,3}$/; // a username: lower case, no spaces
+const TAX_IN = /^\W*(?:sudah\s+)?termasuk\s+(?:pajak|ppn|pb1)|^\W*(?:incl(?:\.|udes|uding)?|including)\s+(?:tax|vat)/i;
 
 type Pending = { text: string; rows: number[]; qty: number | null; own: boolean }; // a name still waiting for its price
 type List = { items: Found[]; early: Line[]; end: number }; // early: discounts among the items that are for the whole bill. end: where the totals start
@@ -161,18 +178,24 @@ function itemsOf(lines: Line[], shop: number): List | null {
   // 2. What is a number in front of a name? A quantity if most lines have one, unless they just count up (1. 2. 3.) or are menu codes (21, 34, 52).
   const named = lines.slice(first).filter((l) => l.amount && letters(l.full) && !l.label && !l.about);
   const most = (l: Line[]) => l.length > 0 && l.length * 2 >= named.length;
+  // ShopeeFood puts "x 1" on a line of its own under each dish. Then a number in front of a name is a badge on the photo
+  // that was read as text ("6"), and one at the end belongs to the name ("Paket Ceria 1").
+  const listed = lines.slice(first).filter((l) => l.marked && l.qty !== null && l.amount === null && l.unit === null && !letters(l.full)).length;
+  const explicit = listed > 0 && listed * 2 >= named.length;
+  const badge = (l: Line) => explicit && l.row.cells.length > 2 && /^\W*[\da-z]{1,2}\W*$/i.test(l.row.cells[0].text) && letters(l.row.cells[1].text) > 1; // "6" or "G"
   const divides = (l: Line, n: number) => !l.amount || l.amount < 1000 || (l.amount / n) % 50 === 0;
   const led = named.filter((l) => l.lead !== null);
   const several = led.filter((l) => l.lead! > 1);
   const counting = led.length > 1 && (led.every((l) => l.dotted) || (led.length > 2 && led.every((l, i) => l.lead === i + 1) && !led.every((l) => divides(l, l.lead!))));
   const codes = several.length > 1 && several.length === led.length && several.filter((l) => divides(l, l.lead!)).length * 2 < several.length;
-  const front = !most(led) ? "name" : counting || codes ? "number" : "quantity";
+  const front = explicit || !most(led) ? "name" : counting || codes ? "number" : "quantity";
   const trailing = named.filter((l) => l.trail && l.qty === null);
-  const back = named.length > 1 && front !== "quantity" && most(trailing) && trailing.every((l) => divides(l, l.trail!)); // "Nasi Putih 3  18.000"
+  const back = !explicit && named.length > 1 && front !== "quantity" && most(trailing) && trailing.every((l) => divides(l, l.trail!)); // "Nasi Putih 3  18.000"
   const bulleted = most(named.filter((l) => BULLET.test(l.text)));
   const CODE = /^[A-Z]{1,2}\d{2,4}\s+(?=[a-z]{2})/i; // "A01 Bakmi Special"
   const coded = named.length > 1 && most(named.filter((l) => CODE.test(l.name)));
   const nameOf = (p: Piece) => (p.marked || front !== "name" ? p.name : p.full).replace(coded ? CODE : "", "");
+  const nameOn = (l: Line) => (badge(l) ? nameOf(l).replace(/^\W*[\da-z]{1,2}\W*\s+/i, "") : nameOf(l));
   const qtyOf = (p: Piece) => p.qty ?? (front === "quantity" ? p.lead : null) ?? (back ? p.trail : null);
   // Where the names start, past any number in front of them.
   const nameAt = (l: Line) => {
@@ -192,9 +215,14 @@ function itemsOf(lines: Line[], shop: number): List | null {
     return c.x0 + (c.x1 - c.x0) * Math.min(1, (l.text.indexOf(l.full) + l.full.length) / c.text.length);
   };
   const widest = Math.max(0, ...named.map(nameEnd));
+  // How wide one letter is printed. Under a dish in an app, the choices are in smaller letters ("Original"); the rest of a long name isn't.
+  const pitch = (l: Line) => {
+    const c = l.row.cells.find((c) => letters(c.text) > 1) ?? l.row.cells[0];
+    return (c.x1 - c.x0) / Math.max(1, c.text.length);
+  };
   const goesOn = (l: Line, last: Found) => {
     const before = lines[l.i - 1];
-    if (l.own || under(l) || NOTE.test(l.full) || l.full.includes(",") || last.rows.at(-1) !== l.i - 1 || !letters(before.full)) return false;
+    if (l.own || under(l) || NOTE.test(l.full) || l.full.includes(",") || last.rows.at(-1) !== l.i - 1 || !letters(before.full) || pitch(l) < 0.92 * pitch(before)) return false;
     const c = l.row.cells[0];
     return nameEnd(before) + ((c.x1 - c.x0) * (l.full.split(" ")[0].length + 1)) / c.text.length > widest + 0.005;
   };
@@ -249,7 +277,7 @@ function itemsOf(lines: Line[], shop: number): List | null {
     // Tax without a name we know: "SC 5%  5.500"
     if (last && l.percent && l.amount && [0, 0.05, 0.1].some((s) => Math.abs((add(items.map(costOf)) * (1 + s) * l.percent!) / 100 - l.amount!) <= 2)) break;
 
-    const [name, qty] = [nameOf(l), qtyOf(l)];
+    const [name, qty] = [nameOn(l), qtyOf(l)];
     const amount = l.amount ?? (l.unit !== null ? l.priced ?? l.unit * (qty ?? pending?.qty ?? 1) : null);
     if (!letters(name)) {
       // Only numbers: they belong to the name above them.
@@ -342,24 +370,38 @@ function finish(blank: Bill, lines: Line[], { items: all, early, end }: List, ba
   const lastTotal = lines.findLastIndex((l) => l.i >= end && l.label === "total" && l.amount !== null);
   const totals: Subtotal[] = [];
   const payments: (Num & { cash: boolean })[] = [];
+  const points: Num[] = []; // "GoPay Coins  10.000" under the total: paid with points
+  const parts: { name: string; amount: number }[] = []; // the lines under the items, as printed
   let back: Num | null = null;
   let waiting: Label = null; // a label with its amount on the next line
+  let waitingName = "";
   for (const l of [...early, ...lines.slice(end)]) {
     const label = l.label ?? (letters(l.full) ? null : waiting);
+    // "Diskon Group Order ⓘ" is read as "… Order 1", or "Biaya Layanan ⓘ" as "… Layanani". "Biaya Transaksi" keeps its i.
+    const own = tidy(l.full).replace(/(?<=\S\s+\S+)\s+[1iIl|!ⓘ①]$/, "").replace(/(?<=\s)([a-z]{3,})[1iIl|]$/i, (w, word: string) => (hasAny([word.toLowerCase()], FEE_WORDS) ? word : w));
+    const name = own || waitingName;
     waiting = l.amount === null ? l.label : null;
-    if (label === "cash" || label === "paid") base.paidWith ??= l.text.replace(/\s+/g, " ").trim();
+    waitingName = l.amount === null ? tidy(l.full) : "";
+    // "Dibayar pakai" on its own says nothing yet: the line under it names GoPay.
+    if (label === "cash" || label === "paid") base.paidWith = base.paidWith && !BARE_PAID.test(base.paidWith) ? base.paidWith : l.text.replace(/\s+/g, " ").trim();
     if (l.amount === null || label === "info" || label === "group") continue;
     const n = { value: l.amount, sure: l.sure };
     if (label === "change") back = n;
     else if (label === "cash" || label === "paid") payments.push({ ...n, cash: label === "cash" });
-    else if (lastTotal >= 0 && l.i > lastTotal) continue; // some bills repeat the tax after the total
-    else if (label === "total") totals.push({ ...n, above: sums.extras.length });
+    else if (lastTotal >= 0 && l.i > lastTotal) {
+      if (label === "gift" && n.value > 0) points.push(n);
+      continue; // some bills repeat the tax after the total
+    } else if (label === "total") totals.push({ ...n, above: sums.extras.length });
     else if (label === "subtotal") sums.subtotals.push({ ...n, above: sums.extras.length });
     else if (label || l.percent !== null || n.value < 0) {
       const minus = label === "discount" || label === "void" || label === "gift";
       const included = /\b(?:incl?|included|includes|termasuk)\b/i.test(l.text) ? [0] : [];
       sums.extras.push({ ...n, value: minus ? -Math.abs(n.value) : n.value, percent: l.percent, or: [...l.or.map((v) => (minus ? -v : v)), ...included] });
-    } else if (l.i < lastTotal) sums.other.push(n);
+      parts.push({ name, amount: minus ? -Math.abs(n.value) : n.value });
+    } else if (l.i < lastTotal) {
+      sums.other.push(n);
+      parts.push({ name, amount: n.value });
+    }
   }
   // The last total counts; one before it is a subtotal. Unless the last one is the cash that was handed over.
   let total = totals.pop() ?? null;
@@ -377,7 +419,8 @@ function finish(blank: Bill, lines: Line[], { items: all, early, end }: List, ba
   const change = back ?? { value: 0, sure: 1 };
   const paid = [...payments, given].flatMap((p) => [p, { value: p.value - change.value, sure: Math.min(p.sure, change.sure) }]);
   const likely = payments.length && (change.value || !total || payments.some((p) => !p.cash)) ? { value: given.value - change.value, sure: Math.min(given.sure, change.sure) } : null;
-  sums.paid = paid.find((p) => p.value > 0 && total && same(p.value, total.value)) ?? (likely && likely.value > 0 ? likely : null);
+  const withPoints = { value: given.value + add(values(points)), sure: Math.min(given.sure, ...points.map((p) => p.sure)) }; // part in GoPay, part in coins
+  sums.paid = paid.find((p) => p.value > 0 && total && same(p.value, total.value)) ?? (points.length && total && same(withPoints.value, total.value) ? withPoints : null) ?? (likely && likely.value > 0 ? likely : null);
 
   let items = all.filter((x) => !x.maybe);
   let fixed = reconcile(items, sums);
@@ -418,15 +461,34 @@ function finish(blank: Bill, lines: Line[], { items: all, early, end }: List, ba
     const corrected = !it.prices[0].unread && !printed.some((v) => same(v, amount));
     out.push({ name: it.name, qty, amount: money(amount), sure: !fixed.check.includes(n), ...(corrected ? { was: money(costOf(it)) } : {}), rows: it.rows });
   });
-  return { bill: { ...base, items: out, extra: money(fixed.extra), total: money(fixed.total), totalSure: fixed.totalSure, off: money(fixed.off) }, cost: fixed.cost };
+  // The fees and discounts one by one, but only as printed: when one of them had to be read differently, just the sum is shown.
+  const shown = parts.length > 0 && same(add(parts.map((p) => p.amount)), fixed.extra);
+  const breakdown = shown ? { breakdown: parts.map((p) => ({ name: p.name || (p.amount < 0 ? "Discount" : "Fee"), amount: money(p.amount) })) } : {};
+  return { bill: { ...base, items: out, extra: money(fixed.extra), total: money(fixed.total), totalSure: fixed.totalSure, off: money(fixed.off), ...breakdown }, cost: fixed.cost };
 }
 
+/** A line that only says it was paid, not with what: "Dibayar pakai", "Metode Pembayaran", "Paid with". */
+const BARE_PAID = /^\W*(?:(?:di)?bayar(?:\s+(?:pakai|dengan|via|menggunakan|pake))?|metode\s+pembayaran|pembayaran|payment(?:\s+method)?|paid\s+(?:with|by|using|via))\W*$/i;
+
 const FROM = /^\W*(?:(?:order(?:ed)?|pesanan|pesan|beli)\s+(?:from|dari)|(?:merchant|outlet|nama toko)\s*:)\s*/i; // "Order from  Nasi Bali Men Runtu"
+const APPS = /\b(?:go-?food|gojek|shopee-?food|grab-?food)\b/i;
+const FILE = /\.(?:pdf|jpe?g|png|webp|heic)$/i;
 /** The line with the shop's name: the one that says so, or the biggest one near the top, or the first one that is a name. */
 function shopAt(rows: Row[], lines: Line[]): number {
   const says = lines.findIndex((l) => l.i < 8 && FROM.test(l.text) && letters(l.text.replace(FROM, "")) > 2);
   if (says >= 0) return says;
-  const names = lines.filter((l) => l.i < 6 && letters(l.text) > 2 && (/^\W*spbu\b/i.test(l.text) || (!priced(l) && !GENERIC.test(l.text.trim()) && !l.about && !/\S\s*:\s*\S/.test(l.text))));
+  // GoFood's receipt: "Delivered on 2 November 2026 at 19:51 from", and the shop on the next line.
+  const from = lines.findIndex((l) => /\b(?:from|dari)\W*$/i.test(l.text) && lines[l.i + 1] && letters(lines[l.i + 1].text) > 2 && !priced(lines[l.i + 1]) && !lines[l.i + 1].about);
+  if (from >= 0) return from + 1;
   const typical = [...rows.map((r) => r.h)].sort((a, b) => a - b)[Math.floor(rows.length / 2)];
+  // Near the top and starting on the left half: not a button on the right ("Tambah"), and not a line cut in half by the edge of the screen.
+  const top = (l: Line) => l.i < 6 && letters(l.text) > 2 && l.row.cells[0].x0 < 0.5 && l.row.h >= 0.7 * typical;
+  // Not the app ("Pesan makan di ShopeeFood…"), not the file a receipt was opened from, and not text that starts in lower case: the cut-off end of a banner.
+  const word = (t: string) => /[a-z]{3,}/i.exec(t)?.[0] ?? "";
+  const plain = (l: Line) => !priced(l) && !GENERIC.test(l.text.trim()) && !/\S\s*:\s*\S/.test(l.text) && !APPS.test(l.text) && !FILE.test(l.text.trim()) && !/^[a-z]/.test(word(l.text));
+  let names = lines.filter((l) => top(l) && (/^\W*spbu\b/i.test(l.text) || (plain(l) && !l.about)));
+  // "Kopi Senja Ruang Tamu": when nothing else can be the name, a word like tamu or meja further on doesn't rule a line out.
+  const late = (l: Line) => !/\d/.test(l.text) && wordsOf(l.text).findIndex((w) => hasAny([w], HEADER)) >= 2 && wordsOf(l.text).filter((w) => TITLES.includes(w)).length < 2;
+  if (!names.length) names = lines.filter((l) => top(l) && plain(l) && late(l));
   return (names.find((l) => l.row.h > typical * 1.25) ?? names[0])?.i ?? -1;
 }

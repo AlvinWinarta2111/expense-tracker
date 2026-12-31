@@ -102,8 +102,11 @@ The camera in the quick add bar (Home and New entry) takes a photo of a bill. On
 
 What each friend had is kept in the note of their part, so the WhatsApp message, **Remind** and the search on Entries know it too ("gyoza" finds the bill).
 
+**Food apps (GoFood, ShopeeFood, GrabFood):** screenshot the order details, with the items and the payment details in view; GoFood's PDF receipt works too. Delivery, app and packaging fees, vouchers, coins and promos are listed one by one under the items, as printed, ending in the total you paid, so each line can be checked against the screenshot. Understood: a crossed-out price next to or under the promo price, a discounted delivery fee, Indonesian or English labels, ShopeeFood group orders (the usernames above each person's dishes, "x 1" under each dish, the total next to "Sudah termasuk pajak" without a "Total" line), and the pictures and ⓘ icons that get read as letters. When the restaurant isn't on the screenshot (a scrolled ShopeeFood order), the name is left empty rather than guessed. The account comes from the payment line ("Dibayar pakai GoPay" picks your GoPay account). Split with friends, the fees and discounts are spread by what each person had. Tested on real GoFood and ShopeeFood screenshots, typed out in `bill.test.ts` with the names changed.
+
 Good to know:
 - It reads Latin letters, so the yen ledger doesn't have the camera. See `models/README.md` to add others.
+- One screenshot per scan: for a long order, use your phone's scrolling screenshot so the items and the total are in one picture.
 - Handwritten bills don't work. A slip with only a total (petrol, parking, a card slip) fills in the total.
 - When it can't be sure it says so, in orange. Look at the photo then: the total it shows is the printed one, not a guess.
 - From photo to entry: `src/lib/ocr.ts` reads the text, `textlines.ts` puts a name and its price on the same line, `billline.ts` works out what one line says, `billcheck.ts` makes the numbers agree, `bill.ts` puts the bill together, and `claims.ts` keeps who had what. When a bill is read wrong, type it out in `bill.test.ts` first, then fix the rule.
@@ -155,7 +158,7 @@ Limits: transactions that failed are left out on purpose, and half a transaction
 
 ## Tests
 
-`npm test` runs the money rules (splits, payouts, budgets, monthly totals, quick add, scanned bills) with Node's built-in runner, and reads two test bills from start to finish. No extra packages; needs Node 22.18 or newer. Run it before changing anything in `src/lib`.
+`npm test` runs the money rules (splits, payouts, budgets, monthly totals, quick add, scanned bills) with Node's built-in runner, and reads three test pictures (a paper bill and two food-app orders) from start to finish. No extra packages; needs Node 22.18 or newer. Run it before changing anything in `src/lib`.
 
 ## Deploy to Vercel
 

@@ -4,7 +4,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { parseBankList, type BankList } from "@/lib/banklist";
-import { parseBill, type Bill } from "@/lib/bill";
+import { addsUp, parseBill, type Bill } from "@/lib/bill";
 import { todayISO } from "@/lib/data";
 import { toRows, type Box } from "@/lib/textlines";
 
@@ -25,8 +25,8 @@ export async function POST(req: Request) {
     const { rows, areas } = toRows(await readText(photo));
     const today = todayISO();
     const [bill, list] = [parseBill(rows, today), parseBankList(rows, areas, today)];
-    const addsUp = bill.items.length > 1 && bill.totalSure && !bill.off; // then it's a bill, even with a day on every line
-    return NextResponse.json({ bill, areas, list: list.rows.length ? list : null, isList: list.likely && !addsUp } satisfies ScanResult, { headers: { "cache-control": "no-store" } });
+    // A bill that adds up is a bill, even with a day on every line or a discount in green (green is money in, in a bank app).
+    return NextResponse.json({ bill, areas, list: list.rows.length ? list : null, isList: list.likely && !addsUp(bill) } satisfies ScanResult, { headers: { "cache-control": "no-store" } });
   } catch (e) {
     console.error("Reading a bill failed:", e);
     return refuse("The bill couldn't be read. Try again, or type it in.", 500);

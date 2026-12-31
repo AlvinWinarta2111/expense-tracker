@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseBill, type Bill, type Row } from "./bill.ts";
-import { amounts } from "./billline.ts";
+import { addsUp, parseBill, type Bill, type Row } from "./bill.ts";
+import { amounts, labelOf } from "./billline.ts";
 
 // A bill typed out the way it's printed. Two or more spaces separate the columns. Shop names are invented.
 const rows = (text: string): Row[] => {
@@ -189,6 +189,239 @@ Total Pembayaran              Rp48.164
 Waktu Pemesanan       21-12-2026 19:02`);
   assert.deepEqual(list(b), [["Paket Hemat A", 2, 44_000], ["Kulit Krispi", 1, 12_500]]);
   assert.deepEqual([b.merchant, b.date, b.total, b.off], ["Ayam Kriuk Pak Djo - Diponegoro", "2026-12-21", 48_164, 0]);
+});
+
+// The next ones are the lines the text reader gives for phone screenshots of food orders (made for the tests, the shops don't exist).
+const fees = (b: Bill) => b.breakdown?.map((x) => [x.name, x.amount]);
+
+test("delivery app: a crossed-out price right against the real one", () => {
+  const b = read(`
+10:47                                85%
+<      Detail pesanan            Bantuan
+Pesanan selesai
+Sel, 23 Des 2026·12:31
+Mie Ayam Bangka Ko Ahan, Tunjungan
+ID Pesanan: F-2981047731Salin
+Pesanan kamu
+1x  Mie Ayam Bangka Jumbo   Rp32.000Rp27.000
+Catatan: sambal dipisah
+2x  Pangsit Goreng (5 pcs)          Rp30.000
+2x  Es Jeruk Peras                  Rp24.000
+Less sugar
+Rincian pembayaran
+Harga                               Rp81.000
+Biaya pengiriman             Rp15.000Rp5.000
+Biaya jasa aplikasi                  Rp4.000
+Biaya kemasan                        Rp2.000
+Diskon GoFood                      -Rp15.000
+Total pembayaran                    Rp77.000
+Dibayar pakai                          GoPay
+Pesan lagi`);
+  assert.deepEqual(list(b), [["Mie Ayam Bangka Jumbo", 1, 27_000], ["Pangsit Goreng (5 pcs)", 2, 30_000], ["Es Jeruk Peras", 2, 24_000]]);
+  assert.deepEqual([b.merchant, b.date, b.total, b.totalSure, b.extra, b.off, b.paidWith], ["Mie Ayam Bangka Ko Ahan, Tunjungan", "2026-12-23", 77_000, true, -4_000, 0, "Dibayar pakai GoPay"]);
+  assert.deepEqual(fees(b), [["Biaya pengiriman", 5_000], ["Biaya jasa aplikasi", 4_000], ["Biaya kemasan", 2_000], ["Diskon GoFood", -15_000]]);
+});
+
+test("delivery app: quantity on the right, a note, then the prices on their own line", () => {
+  const b = read(`
+10:47                                85%
+Rincian Pesanan
+Pesanan Selesai
+Pesanan telah diterima pada 22-12-2026 13:10
+Ayam Geprek Mbak Rini - Ngagel             >
+Ayam Geprek Keju                        x2
+Level 3, nasi dipisah
+                        Rp50.000Rp44.000
+Tahu Crispy                             X1
+                                Rp12.000
+Es Teh Manis                            x2
+                                Rp10.000
+Rincian Pembayaran
+Subtotal untuk Produk           Rp66.000
+Ongkos Kirim                    Rp12.000
+Biaya Layanan                    Rp3.000
+Biaya Penanganan                 Rp1.000
+Diskon Ongkos Kirim            -Rp10.000
+Voucher ShopeeFood             -Rp15.000
+Koin Shopee Digunakan           -Rp2.500
+Total Pembayaran                Rp54.500
+Dapatkan 545 Koin Shopee setelah pesanan selesai
+Metode Pembayaran              ShopeePay
+No. Pesanan         2612220G7XK2N1 SALIN
+Waktu Pemesanan         22-12-202612:05
+Beli Lagi`);
+  assert.deepEqual(list(b), [["Ayam Geprek Keju", 2, 44_000], ["Tahu Crispy", 1, 12_000], ["Es Teh Manis", 2, 10_000]]);
+  assert.deepEqual([b.merchant, b.date, b.total, b.totalSure, b.extra, b.off], ["Ayam Geprek Mbak Rini - Ngagel", "2026-12-22", 54_500, true, -11_500, 0]);
+  assert.deepEqual(fees(b), [["Ongkos Kirim", 12_000], ["Biaya Layanan", 3_000], ["Biaya Penanganan", 1_000], ["Diskon Ongkos Kirim", -10_000], ["Voucher ShopeeFood", -15_000], ["Koin Shopee Digunakan", -2_500]]);
+});
+
+test("delivery app: one dish, and a shop name with a word like 'tamu' in it", () => {
+  const b = read(`
+10:47                                85%
+<      Detail pesanan            Bantuan
+Pesanan selesai
+Min, 21 Des 2026· 09:12
+Kopi Senja Ruang Tamu, Darmo
+ID Pesanan: F-3310582249 Salin
+Pesanan kamu
+1x  Kopi Susu Gula Aren             Rp22.000
+Rincian pembayaran
+Harga                               Rp22.000
+Biaya pengiriman                     Rp9.000
+Biaya lainnya                        Rp4.000
+Promo                              -Rp12.000
+Total pembayaran                    Rp23.000
+Dibayar pakai
+GoPay                               Rp13.000
+GoPay Coins                         Rp10.000`);
+  assert.deepEqual(list(b), [["Kopi Susu Gula Aren", 1, 22_000]]);
+  assert.deepEqual([b.merchant, b.total, b.totalSure, b.extra, b.off, b.paidWith], ["Kopi Senja Ruang Tamu, Darmo", 23_000, true, 1_000, 0, "GoPay Rp 13.000"]);
+  assert.deepEqual(fees(b), [["Biaya pengiriman", 9_000], ["Biaya lainnya", 4_000], ["Promo", -12_000]]);
+  assert.equal(addsUp(b), true); // a bill, even if the green promo makes it look like a list from a bank
+});
+
+// From real screenshots, typed out as the text reader gave them. The people, the shop and the address are made up.
+/** The choices under a dish are printed smaller in the app: their letters take 85% of the room. cut: lines cut in half by the top of the screen. */
+const withNotes = (text: string, notes: string[], cut: string[] = []) => {
+  const rs = rows(text);
+  const says = (r: Row, l: string[]) => l.includes(r.cells.map((c) => c.text).join("  "));
+  for (const r of rs) if (says(r, notes)) for (const c of r.cells) c.x1 = c.x0 + (c.x1 - c.x0) * 0.85;
+  for (const r of rs) if (says(r, cut)) r.h = 0.5;
+  return parseBill(rs, TODAY);
+};
+
+test("GoFood receipt (PDF): @price columns, totals at the top and the bottom, the shop under 'from'", () => {
+  const b = read(`
+11:04                                                     4G
+F-1234567890.pdf
+gofood  MURAAAH  Monday, 2 November 2026
+Transaction ID: F-1234567890
+Hi Budi,
+Thanks for using GoFood MURAAAH
+Total paid                                          Rp90.700
+Transaction details
+1 Roasted Oolong Milk Tea              @Rp50.400    Rp50.400
+2 Singapore Milk Tea                   @Rp36.000    Rp72.000
+1 Honeydew Milk Tea                    @Rp48.000    Rp48.000
+Cutlery/straws requested. Let's go greener next time?
+Total Price                                        Rp170.400
+Handling and delivery fee                           Rp16.500
+Other discounts                                    -Rp96.200
+Total payment                                       Rp90.700
+Paid with GoPay                                     Rp90.700
+Delivery details
+Andi Wijaya                     Delivered on2 November 2026
+B1234XYZ· Honda Beat            at 19:51 from
+Teh Senja, Kemang Raya
+Distance 0.3 km
+Delivery time 2                 Jl. Kemang Raya No. 8
+mins                            Jakarta Selatan
+Received on 2 November 2026
+at 19:54 at
+Jl. Melati Indah Blok C3
+Help  Report problem  About GoFood
+The final total price is the price paid when the transaction is completed. It
+1 of 3`);
+  assert.deepEqual(list(b), [["Roasted Oolong Milk Tea", 1, 50_400], ["Singapore Milk Tea", 2, 72_000], ["Honeydew Milk Tea", 1, 48_000]]);
+  assert.deepEqual([b.merchant, b.date, b.total, b.totalSure, b.extra, b.off, b.paidWith], ["Teh Senja, Kemang Raya", "2026-11-02", 90_700, true, -79_700, 0, "Paid with GoPay Rp 90.700"]);
+  assert.deepEqual(fees(b), [["Handling and delivery fee", 16_500], ["Other discounts", -96_200]]);
+});
+
+test("ShopeeFood group order: who ordered sits above their dishes, 'x 1' under each, no 'Total' line", () => {
+  const b = withNotes(`
+11:04                                   4G  !!!!
+Rincian Pesananmu
+Pesan makan di ShopeeFood jadi lebih
+                                          Tambah
+L+  cepat dan mudah                       ramban
+Rincian Pesanan
+2  budi.santosoHost
+Paket Ceria 1                           Rp43.000
+Sedang, Campur, Goreng
+x1
+sarigymlover
+6  Paket Ayam Bakar Madu                Rp56.000
+Original
+x1
+anto_rf
+Paket Ceria 1                           Rp43.000
+Sedang, Pisah, Goreng
+x1
+Lihat Lebih Sedikit
+Subtotal (3 menu)                      Rp142.000
+Diskon Group Order 1                    -Rp8.520
+Voucher Diskon                         -Rp56.800
+Biaya Pengiriman                Rp10.500Rp5.500
+Biaya Layanan                            Rp6.000
+Paid                                    Rp88.180
+Sudah termasuk pajak
+Informasi Pesanan
+Beri Nilai & Tip`, ["Sedang, Campur, Goreng", "Original", "Sedang, Pisah, Goreng"]);
+  assert.deepEqual(list(b), [["Paket Ceria 1", 1, 43_000], ["Paket Ayam Bakar Madu", 1, 56_000], ["Paket Ceria 1", 1, 43_000]]);
+  assert.deepEqual([b.merchant, b.total, b.totalSure, b.extra, b.off], ["", 88_180, true, -53_820, 0]); // the shop isn't on this part of the screen
+  assert.deepEqual(fees(b), [["Diskon Group Order", -8_520], ["Voucher Diskon", -56_800], ["Biaya Pengiriman", 5_500], ["Biaya Layanan", 6_000]]);
+});
+
+test("ShopeeFood group order: crossed-out prices under the real ones, badges read as 6 or G, a cut-off heading", () => {
+  const b = withNotes(`
+11:03                         STNE  @  4G  !!
+Rincian Pesananmu
+Junun
+R  budi.santosoHost
+Spread Toast Combo                      Rp29.000
+                                        Rp50.000
+Plain Toast With Strawberry Spread, Sahabat
+Latte
+x1
+sarigymlover
+6  Plain Toast With Choco Crunchy Spread    Rp26.000
+Original
+x1
+Jasmine Infused Milk Tea                Rp31.000
+Ice, Large, Normal, Normal
+x1
+anto_rf
+G  45%Off - Egg n Cheese Combo          Rp31.800
+                                        Rp58.000
+Egg n Cheese, Classic Chocolate
+x1
+Lihat Lebih Sedikit
+Subtotal (4 menu)                      Rp117.800
+Diskon Group Order 1                    -Rp7.068
+Voucher Diskon                         -Rp35.000
+Biaya Pengiriman                Rp13.000Rp4.000
+Biaya Layanan                            Rp4.000
+Biaya Pengemasan                         Rp7.000
+Paid                                    Rp90.732
+Sudah termasuk pajak
+Nilai & Tip Driver`, ["Plain Toast With Strawberry Spread, Sahabat", "Latte", "Original", "Ice, Large, Normal, Normal", "Egg n Cheese, Classic Chocolate"], ["Junun"]);
+  assert.deepEqual(list(b), [["Spread Toast Combo", 1, 29_000], ["Plain Toast With Choco Crunchy Spread", 1, 26_000], ["Jasmine Infused Milk Tea", 1, 31_000], ["45% Off - Egg n Cheese Combo", 1, 31_800]]);
+  assert.deepEqual([b.merchant, b.total, b.totalSure, b.extra, b.off], ["", 90_732, true, -27_068, 0]);
+  assert.deepEqual(fees(b), [["Diskon Group Order", -7_068], ["Voucher Diskon", -35_000], ["Biaya Pengiriman", 4_000], ["Biaya Layanan", 4_000], ["Biaya Pengemasan", 7_000]]);
+});
+
+test("a subtotal that counts the dishes is still a subtotal", () => {
+  assert.equal(labelOf("Subtotal (3 menu)"), "subtotal");
+  assert.equal(labelOf("Subtotal untuk Produk"), "subtotal");
+  assert.equal(labelOf("Total 8 items"), "count"); // that one can be a total
+  // No total printed under it: the fees still count, and the total isn't passed off as sure.
+  const b = read("Nasi Goreng  25.000\nEs Teh  5.000\nSubtotal (2 menu)  30.000\nOngkos Kirim  10.000");
+  assert.deepEqual([b.total, b.totalSure, b.extra], [40_000, false, 10_000]);
+});
+
+test("a bill adds up: more than one item, or fees and discounts that make the total", () => {
+  assert.equal(addsUp(read("Bakso  28.000\nTotal  28.000")), false); // one amount and a total: a list from a bank could read like that
+  assert.equal(addsUp(read("Bakso  28.000\nEs Teh  5.000\nTotal  33.000")), true);
+  assert.equal(addsUp(read("Bakso  28.000\nOngkir  10.000\nTotal  38.000")), true);
+  assert.equal(addsUp(read("Bakso  28.000\nEs Teh  5.000\nTotal  35.000")), false); // 2.000 short
+});
+
+test("fees and discounts one by one only when they make the difference", () => {
+  assert.deepEqual(fees(read("Bakso  28.000\nSubtotal  28.000\nOngkir  10.000\nGratis Ongkir  -8.000\nKoin  -1.250\nTotal  28.750")), [["Ongkir", 10_000], ["Gratis Ongkir", -8_000], ["Koin", -1_250]]);
+  assert.equal(read("Bakso  28.000\nEs Teh  5.000\nTotal  33.000").breakdown, undefined); // nothing under the items
+  assert.equal(read("Nasi Goreng  25.000\nPB1 10%  2.000\nTotal  27.500").breakdown, undefined); // the tax was misread, so the lines don't add up
+  // An ⓘ next to a fee is read as "1" or "i". "Transaksi" really ends in an i.
+  assert.deepEqual(fees(read("Bakso  28.000\nSubtotal  28.000\nBiaya Layanani  2.000\nBiaya Transaksi  1.000\nDiskon Group Order 1  -3.000\nTotal  28.000")), [["Biaya Layanan", 2_000], ["Biaya Transaksi", 1_000], ["Diskon Group Order", -3_000]]);
 });
 
 test("a long name printed over two lines", () => {
