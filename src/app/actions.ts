@@ -30,6 +30,7 @@ import {
 } from "@/lib/data";
 import { drafts, matchList, movements, pickAccount as pickBankAccount, type ListDraft, type Movement, type Seen } from "@/lib/bankmatch";
 import { getBankNames, getChecks, saveBankNames, saveChecks } from "@/lib/checks";
+import { claimInbox, getInboxItem, saveHints, setInbox } from "@/lib/inbox";
 import { formContext } from "@/lib/context";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { findClues, lastChecks, type Clue } from "@/lib/gap";
@@ -769,12 +770,13 @@ export async function settleUpAction(_prev: ActionResult | null, form: FormData)
       if (!cat) return fail("Add an income category first.");
       rows.push({ ...common, item: `Extra from ${person}`, category_id: cat.id, amount: plan.extraIncome, note: note || `${person} paid more than owed`, account_id: owedTo.id });
     }
-    await insertEntries(user, rows);
+    const ids = await insertEntries(user, rows);
 
     refresh();
     const left = plan.remaining;
     return {
       ok: true,
+      ids,
       message: Math.abs(left) < 0.005 ? `${person} is settled` : left > 0 ? `Saved · ${person} still owes the rest` : `Saved · you now owe ${person} the extra`,
     };
   } catch (e) {
@@ -933,4 +935,114 @@ export async function deleteRecurringAction(id: number): Promise<ActionResult> {
   }
   refresh();
   return { ok: true, message: "Recurring entry deleted (past entries are kept)" };
+}
+
+// ---------- from your bank and phone ----------
+
+/** A transfer from the card, and the bank's fee as spending from the same account when there was one. */
+async function moveWithFee(user: string, acc: AccountsState, form: FormData): Promise<EntryRow[] | string> {
+  const rows = await moveRows(user, acc, form);
+  if (typeof rows === "string") return rows;
+  const fee = money(form, "fee");
+  if (Number.isNaN(fee)) return "The fee must be a number.";
+  if (fee > 0) {
+    const cat = (await getCategories()).find((c) => c.id === Number(form.get("fee_category_id")) && !c.is_income && (c.kind ?? "normal") === "normal");
+    if (!cat) return "Pick a category for the fee.";
+    const from = rows[0];
+    rows.push({ item: from.item.replace(/^Transfer · /, "Transfer fee · "), entry_date: from.entry_date, category_id: cat.id, amount: -fee, note: "", payment_method: null, account_id: from.account_id, link_id: from.link_id });
+  }
+  return rows;
+}
+
+const squashName = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * Adds one message from your bank or phone, as you set it on its card (the same fields as the Add page).
+ * It's taken first, so a double tap or a second tab can't add it twice, and put back if saving fails.
+ */
+export async function addFromInboxAction(id: number, fields: [string, string][]): Promise<ActionResult> {
+  const user = await requireUser();
+  let item;
+  try {
+    item = await claimInbox(user, id);
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  if (!item) return fail("This one was already added or crossed out. Reload the page.");
+  const putBack = async (error: string) => {
+    await setInbox(user, id, { status: "new" }, "added").catch(() => undefined);
+    return fail(error);
+  };
+  const form = new FormData();
+  for (const [k, v] of fields) form.append(k, v);
+  const direction = String(form.get("direction") ?? "");
+  try {
+    const acc = await getAccounts(user);
+    let ids: number[];
+    if (form.get("person")) {
+      // A friend paying you back: exactly like Owed to me → They paid, whatever is left stays owed.
+      form.set("resolve", "keep");
+      const r = await settleUpAction(null, form);
+      if (!r.ok) return putBack(r.error ?? "Couldn't save. Try again.");
+      ids = r.ids ?? [];
+    } else {
+      const built = direction === "Transfer" ? await moveWithFee(user, acc, form) : await entryRows(user, acc, form);
+      if (typeof built === "string") return putBack(built);
+      ids = await insertEntries(user, "rows" in built ? built.rows : built);
+    }
+    await setInbox(user, id, { entry_ids: ids });
+
+    // Next time: this hint is this account, and what the bank calls it is this item and category. Not worth failing over.
+    const num = (k: string) => (form.get(k) ? Number(form.get(k)) : null);
+    const hints: [string | null, number | null][] =
+      direction === "Transfer" ? [[item.from_hint, num("from_account_id")], [item.to_hint, num("to_account_id")]]
+      : direction === "Income" || form.get("person") ? [[item.to_hint, num("account_id")]]
+      : [[item.from_hint, num("account_id")]];
+    const named = !form.get("person") && direction !== "Transfer" && item.item.trim() && squashName(item.item) !== squashName(item.app) && !/^(top up|transfer$)/i.test(item.item.trim());
+    await Promise.all([
+      saveHints(user, hints.filter(([, a]) => a !== null && acc.accounts.some((x) => x.id === a && x.kind !== "receivable"))),
+      named ? saveBankNames(user, [{ name: item.item, item: String(form.get("item") ?? "").trim(), category_id: Number(form.get("category_id")) }]) : undefined,
+    ]).catch(() => undefined);
+    refresh();
+    return { ok: true, ids };
+  } catch (e) {
+    return putBack((e as Error).message);
+  }
+}
+
+/** ✕: not something to add (a wrong reading, or the same money as another message). */
+export async function dismissInboxAction(id: number): Promise<ActionResult> {
+  const user = await requireUser();
+  try {
+    if (!(await setInbox(user, id, { status: "dismissed" }, "new"))) return fail("This one was already added or crossed out. Reload the page.");
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  refresh();
+  return { ok: true };
+}
+
+/** Back to waiting: a crossed-out one you want after all, or one you added and want to undo (its entries are deleted). */
+export async function restoreInboxAction(id: number): Promise<ActionResult> {
+  const user = await requireUser();
+  try {
+    const item = await getInboxItem(user, id);
+    if (!item || item.status === "new") return fail("This one is already waiting. Reload the page.");
+    if (item.status === "dismissed") {
+      if (!(await setInbox(user, id, { status: "new" }, "dismissed"))) return fail("It changed in the meantime. Reload the page.");
+    } else {
+      if (!item.entry_ids.length) return fail("Change what it became under Entries.");
+      if (!(await setInbox(user, id, { status: "new", entry_ids: [] }, "added"))) return fail("It changed in the meantime. Reload the page.");
+      try {
+        await deleteEntries(user, item.entry_ids);
+      } catch (e) {
+        await setInbox(user, id, { status: "added", entry_ids: item.entry_ids }, "new").catch(() => undefined);
+        return fail((e as Error).message);
+      }
+    }
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  refresh();
+  return { ok: true };
 }

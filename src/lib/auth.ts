@@ -1,5 +1,5 @@
 // Server-only. Replaces the Streamlit [users] password check with a signed, httpOnly session cookie.
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { SignJWT, jwtVerify } from "jose";
@@ -31,6 +31,22 @@ function sameString(a: string, b: string): boolean {
   const ha = createHash("sha256").update(a).digest();
   const hb = createHash("sha256").update(b).digest();
   return timingSafeEqual(ha, hb);
+}
+
+/**
+ * The key your Gmail script and phone send with each message. It's made from SESSION_SECRET, so there's nothing
+ * else to set up; changing SESSION_SECRET changes every key (and logs everyone out).
+ */
+export function ingestKey(user: string): string {
+  const s = process.env.SESSION_SECRET;
+  if (!s || s.length < 16) throw new Error("SESSION_SECRET is missing or too short (min 16 chars).");
+  return createHmac("sha256", s).update(`ems-ingest-v1:${user}`).digest("base64url").slice(0, 32);
+}
+
+/** Whose key this is, or null. */
+export function userForKey(key: string): string | null {
+  if (!key || key.length < 20) return null;
+  return listUsernames().find((u) => sameString(ingestKey(u), key)) ?? null;
 }
 
 export function checkPassword(username: string, password: string): boolean {

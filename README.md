@@ -148,6 +148,22 @@ It goes by layout, not by app: amounts under each other, and lines that are clos
 
 Limits: transactions that failed are left out on purpose, and half a transaction at the edge of the screen may be missed. Yen accounts can't scan.
 
+## Inbox: from your bank and phone (update 9)
+
+Run `supabase/migrations/007_inbox.sql` once. It only adds two tables.
+
+Your CIMB Niaga emails and your phone's notifications come into **Inbox** (in the menu, and a banner on Home when something waits). Each one is a card with the accounts, category, amount and day filled in. **Add** saves it the same way the Add page would: a top-up becomes a transfer, a fee on top is spending. **Not this** (✕) crosses it out. **Nothing is added by itself**, and both can be undone.
+
+- **Gmail**: `integrations/gmail-to-ems.gs`, a Google Apps Script that runs in your own Google account every 5 minutes. It reads only CIMB's senders, skips any email Gmail can't confirm came from cimbniaga.co.id, and sends the app the email's text and table tags. The app never logs in to Gmail.
+- **Android**: a MacroDroid macro sends the app name, title and text of notifications from the apps you pick (Seabank, Gojek, Shopee, blu, Superbank).
+- The steps, the address and your key are on the Inbox page. The key is made from `SESSION_SECRET`, so there's nothing new to set up on Vercel. Changing `SESSION_SECRET` changes the key.
+
+What it reads: CIMB top-ups to e-wallets, transfers between your own accounts (the "you have received" copy is left out so it isn't there twice), transfers to and from other people, QR payments, BI-FAST money in, and debit card payments (in rupiah; a dollar payment waits for you to type the amount). From notifications it takes the first rupiah amount and whether money went out or came in; promos are left out.
+
+It learns as you go: the first time, you pick which of your accounts "CIMB ••••4321" is, and what a shop is called and where it goes. After that they're filled in. It warns when a message looks logged already (same amount, a day either side) and when two messages are the same money (your phone and the bank's email within 15 minutes). A friend sending money can be marked **paid back by** them, the same as Owed to me → They paid.
+
+The rules are in `src/lib/ingest.ts` (reading) and `src/lib/inboxmatch.ts` (suggestions), tested on the layouts of real CIMB emails with made-up content. The notification rules are a first version: when one comes through wrong, add it to `src/lib/ingest.test.ts` and fix the rule.
+
 ## Quick add, entries and backup
 
 - **Quick add** (Home and New entry): `maksi 35k gopay`, `taxi 180rb dinas`, `lunch 50k kemarin`, `+ bonus 500k`. It knows your account names, and brings back the category and account you used last time for the same item. You always see what it understood before saving. Plain rules, no AI: `src/lib/quickadd.ts`.

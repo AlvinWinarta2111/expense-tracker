@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { BarChart3, CalendarClock, HandCoins, LayoutDashboard, LogOut, Menu, Plus, PlusCircle, ReceiptText, Wallet } from "lucide-react";
+import { BarChart3, CalendarClock, HandCoins, Inbox, LayoutDashboard, LogOut, Menu, Plus, PlusCircle, ReceiptText, Wallet } from "lucide-react";
 import { logoutAction } from "@/app/actions";
 import { BrandLogo } from "./BrandLogo";
 import { refreshIfOnline } from "./submit";
@@ -11,13 +11,14 @@ import { refreshIfOnline } from "./submit";
 const NAV = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
   { href: "/entries", label: "Entries", icon: ReceiptText },
+  { href: "/inbox", label: "Inbox", icon: Inbox },
   { href: "/owed", label: "Owed to me", icon: HandCoins },
   { href: "/accounts", label: "Accounts", icon: Wallet },
   { href: "/plan", label: "Budgets & recurring", icon: CalendarClock },
   { href: "/analytics", label: "Analytics", icon: BarChart3 },
   { href: "/add", label: "Add entry", icon: PlusCircle },
 ];
-const MORE = ["/accounts", "/plan", "/analytics"]; // behind "More" on a phone
+const MORE = ["/inbox", "/accounts", "/plan", "/analytics"]; // behind "More" on a phone
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 

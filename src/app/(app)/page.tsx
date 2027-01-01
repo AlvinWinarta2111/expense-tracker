@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, Coins, PiggyBank, Plus, TrendingDown, Wallet } from "lucide-react";
+import { ArrowRight, Coins, Inbox, PiggyBank, Plus, TrendingDown, Wallet } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { toActivity } from "@/lib/activity";
 import { checkedOn, getChecks } from "@/lib/checks";
@@ -8,6 +8,7 @@ import { getAccounts, getCategories, getEntries, todayISO } from "@/lib/data";
 import { ACCOUNT_KIND_COLORS, categoryColor, formatCurrency, formatDate, monthLabel, shiftMonth } from "@/lib/format";
 import { unchecked } from "@/lib/gap";
 import { comparable, daysInMonth, leftToSpend, paceSeries, stillToCome, untilPayday } from "@/lib/month";
+import { countInbox } from "@/lib/inbox";
 import { catchUpRecurring, getBudgets, getRecurring } from "@/lib/plan";
 import { awaitingOffice } from "@/lib/reimburse";
 import { owedByPerson } from "@/lib/split";
@@ -37,8 +38,8 @@ export default async function OverviewPage() {
   try {
     await catchUpRecurring(user);
     const accountsP = getAccounts(user);
-    const [accounts, entries, budgets, categories, recurring, checks] = await Promise.all([accountsP, getEntries(user, accountsP), getBudgets(user), getCategories(), getRecurring(user), getChecks(user)]);
-    data = { accounts, entries, budgets: budgets.budgets, categories, recurring: recurring.items, checks };
+    const [accounts, entries, budgets, categories, recurring, checks, waiting] = await Promise.all([accountsP, getEntries(user, accountsP), getBudgets(user), getCategories(), getRecurring(user), getChecks(user), countInbox(user).catch(() => 0)]); // the inbox banner never stops the overview from loading
+    data = { accounts, entries, budgets: budgets.budgets, categories, recurring: recurring.items, checks, waiting };
   } catch (e) {
     return <>{header}<DataError message={(e as Error).message} /></>;
   }
@@ -153,6 +154,12 @@ export default async function OverviewPage() {
           </dl>
         )}
       </section>
+
+      {data.waiting > 0 && (
+        <Link href="/inbox" className="inbox-nudge">
+          <Inbox size={17} /> <span><b>{data.waiting} from your bank and phone</b> to add or cross out</span> <ArrowRight size={15} />
+        </Link>
+      )}
 
       <QuickAdd user={user} categories={categories} accounts={accounts} today={today} context={context} />
 
