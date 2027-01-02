@@ -11,7 +11,7 @@ import { attempt, refreshIfOnline, safely, submitWith } from "@/components/submi
 import { ShareMessage } from "@/components/ShareMessage";
 import { currencyFor, formatCurrency, formatDate, monthLabel } from "@/lib/format";
 import { planPayout, type Payback } from "@/lib/reimburse";
-import { planSettle, reminderMessage, type PersonBalance } from "@/lib/split";
+import { planSettle, reminderMessage, type OpenLine, type PersonBalance } from "@/lib/split";
 import type { Account, Category, Entry } from "@/lib/types";
 
 type Props = {
@@ -97,12 +97,12 @@ export function OwedPanel({ user, today, office, officeTotal, people, history, a
                     </span>
                     <span className={`amount ${p.balance > 0 ? "" : "neg-owe"}`}>{formatCurrency(Math.abs(p.balance), user)}</span>
                   </div>
-                  {p.lines.length > 0 && (
-                    <ul className="owed-lines">
-                      {p.lines.map((l, i) => (
-                        <li key={i}><span>{l.label} · {formatDate(l.date)}{l.detail && <small>{l.detail}</small>}</span><span>{formatCurrency(l.amount, user)}</span></li>
-                      ))}
-                    </ul>
+                  <Ledger lines={p.lines} name={p.name} user={user} />
+                  {p.settled.length > 0 && (
+                    <details className="owed-settled">
+                      <summary>Before that: settled on {formatDate(p.settled[p.settled.length - 1].date)}</summary>
+                      <Ledger lines={p.settled} name={p.name} user={user} />
+                    </details>
                   )}
                   <div className="owed-actions">
                     {p.balance > 0 && <button className="ghost-button" onClick={() => setModal({ type: "remind", person: p })}><MessageCircle size={14} /> Remind</button>}
@@ -153,6 +153,27 @@ export function OwedPanel({ user, today, office, officeTotal, people, history, a
       {modal?.type === "undo" && <UndoModal payback={modal.payback} user={user} onClose={() => setModal(null)} onDone={done} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </>
+  );
+}
+
+/** What you paid and what they paid, oldest first: the date, who paid, and what they owed after it. */
+function Ledger({ lines, name, user }: { lines: OpenLine[]; name: string; user: string }) {
+  if (!lines.length) return null;
+  return (
+    <ul className="owed-lines">
+      <li className="head" aria-hidden="true"><span>Date</span><span>What</span><span>Amount · owed after</span></li>
+      {lines.map((l, i) => (
+        <li key={i}>
+          <time dateTime={l.date}>{formatDate(l.date)}</time>
+          <span>
+            <b>{l.label === "Paid back" ? `${name} paid you back` : l.label}</b>
+            {l.label !== "Paid back" && l.label !== "You paid back" && l.by && <small className={l.by}>{l.by === "you" ? "You paid" : `${name} paid`}</small>}
+            {l.detail && <small>{l.detail}</small>}
+          </span>
+          <span className={l.amount < 0 ? "less" : ""}>{l.amount > 0 ? "+" : ""}{formatCurrency(l.amount, user)}<small>{formatCurrency(l.after, user)}</small></span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

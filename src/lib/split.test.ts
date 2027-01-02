@@ -81,7 +81,7 @@ test("what a friend had on a scanned bill is remembered, for when they ask", () 
   assert.deepEqual(parseShares(["Budi", "budi", "Sari"], ["1000", "500", "700"], ["Soto", "Es Teh", " "]), [{ name: "Budi", amount: 1500, note: "Soto, Es Teh" }, { name: "Sari", amount: 700 }]);
   const entries = bill("a", "Lunch", "2026-01-02", "Budi", 40_000).map((e) => (e.counterparty ? { ...e, note: "Soto, Es Teh" } : e));
   const [budi] = owedByPerson(entries, [99]);
-  assert.deepEqual(budi.lines, [{ date: "2026-01-02", label: "Lunch", amount: 40_000, detail: "Soto, Es Teh" }]);
+  assert.deepEqual(budi.lines, [{ date: "2026-01-02", label: "Lunch", amount: 40_000, by: "you", after: 40_000, detail: "Soto, Es Teh" }]);
   assert.equal(reminderMessage({ name: "Budi", balance: 40_000, lines: budi.lines, fmt, day }), "Budi: Rp 40.000\n\n• Lunch (2026-01-02): Rp 40.000\n   Soto, Es Teh");
   // It stays with their row in the form, whatever the row is called, and goes when you split evenly after all.
   const friends = [{ name: "Sari", value: "30000", note: "Gyoza" }, { name: "Budi", value: "20000", note: "Soto" }];
@@ -151,7 +151,8 @@ test("paid too much: they have a credit, and the next bill uses it", () => {
   ];
   const [budi] = owedByPerson(entries, [99]);
   assert.equal(budi.balance, 55_000);
-  assert.deepEqual(budi.lines.map((l) => l.amount), [-5_000, 60_000]);
+  // Every payment stays visible as it was logged, never merged into one "paid extra" amount.
+  assert.deepEqual(budi.lines.map((l) => [l.label, l.amount, l.after]), [["Lunch", 40_000, 40_000], ["Paid back", -45_000, -5_000], ["Dinner", 60_000, 55_000]]);
 });
 
 const fmt = (n: number) => `Rp ${n.toLocaleString("id-ID")}`;
@@ -168,7 +169,7 @@ test("messages list who pays what, ready to paste", () => {
     "Split bill · Dinner (2026-01-05)\nTotal: Rp 231.000\n\nBudi: Rp 77.000\n   Soto, Es Teh ×2\nSari: Rp 66.000",
   );
   assert.equal(
-    reminderMessage({ name: "Budi", balance: 50_000, lines: [{ date: "2026-01-05", label: "Dinner", amount: 60_000 }, { date: "2026-01-06", label: "Paid back", amount: -10_000 }], payTo: "", fmt, day }),
+    reminderMessage({ name: "Budi", balance: 50_000, lines: [{ date: "2026-01-05", label: "Dinner", amount: 60_000, by: "you", after: 60_000 }, { date: "2026-01-06", label: "Paid back", amount: -10_000, by: "them", after: 50_000 }], payTo: "", fmt, day }),
     "Budi: Rp 50.000\n\n• Dinner (2026-01-05): Rp 60.000\n• Paid back (2026-01-06): -Rp 10.000",
   );
 });
@@ -184,4 +185,27 @@ test("a friend paying you back by buying you something: one row in Owed to me, i
   // When they paid more than they owed, you owe them the difference.
   const more = [...entries, row({ item: "Americano", entry_date: "2026-01-04", kind: "normal", category_id: 2, amount: -20_000, counterparty: "alfi" })];
   assert.equal(owedByPerson(more, [99])[0].balance, -19_500);
+});
+
+test("the list says who paid each time, and keeps the round that was settled last", () => {
+  const entries = [
+    ...bill("a", "Ticket", "2026-01-02", "Budi", 40_000),
+    row({ item: "Coffee", entry_date: "2026-01-02", kind: "normal", category_id: 2, amount: -7_000, counterparty: "Budi", note: "paid by Budi" }),
+    row({ entry_date: "2026-01-03", amount: -35_000, counterparty: "Budi", item: "Settle up · Budi → Bank", link_id: "s" }),
+    row({ entry_date: "2026-01-03", amount: 2_000, counterparty: "Budi", item: "Extra from Budi", link_id: "s", kind: "normal", is_income: true, category_id: 1 }),
+    ...bill("b", "Dinner", "2026-01-05", "Budi", 60_000),
+    row({ item: "Let go · Budi", entry_date: "2026-01-06", kind: "normal", category_id: 2, amount: -1_000, counterparty: "Budi" }),
+  ];
+  const [budi] = owedByPerson(entries, [99]);
+  assert.deepEqual(budi.settled.map((l) => [l.date, l.label, l.by, l.after]), [
+    ["2026-01-02", "Ticket", "you", 40_000],
+    ["2026-01-02", "Coffee", "them", 33_000],
+    ["2026-01-03", "Paid back", "them", -2_000],
+    ["2026-01-03", "Extra from Budi", null, 0],
+  ]);
+  assert.deepEqual(budi.lines.map((l) => [l.label, l.by, l.after]), [["Dinner", "you", 60_000], ["Let go · Budi", null, 59_000]]);
+  // You sending back what they overpaid is you paying.
+  const back = owedByPerson([row({ amount: -5_000, counterparty: "Sari", item: "Settle up · Sari → Bank" }), row({ amount: 3_000, counterparty: "Sari", item: "Settle up · Bank → Sari" })], [99])[0];
+  assert.deepEqual(back.lines.map((l) => [l.label, l.by, l.after]), [["Paid back", "them", -5_000], ["You paid back", "you", -2_000]]);
+  assert.deepEqual(back.settled, []);
 });

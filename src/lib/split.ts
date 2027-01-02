@@ -154,8 +154,11 @@ export function planSettle(owed: number, received: number, resolve: "keep" | "cl
   };
 }
 
-/** One line of what someone still owes: a bill (+), or money they already sent toward it (−). detail: what they had, on a scanned bill. */
-export type OpenLine = { date: string; label: string; amount: number; detail?: string };
+/**
+ * One line of what someone still owes: a bill (+), or money they already sent toward it (−). detail: what they had, on a scanned bill.
+ * by: who paid (null = nobody, e.g. a rest you let go). after: what they owed once this was counted.
+ */
+export type OpenLine = { date: string; label: string; amount: number; by: "you" | "them" | null; after: number; detail?: string };
 
 export type PersonBalance = {
   key: string;
@@ -164,7 +167,8 @@ export type PersonBalance = {
   lastDate: string;
   count: number;
   lastCategoryId: number | null; // category of the latest bill you paid for them (default for "let go")
-  lines: OpenLine[]; // what makes up the balance, since they were last settled
+  lines: OpenLine[]; // everything since they were last settled, oldest first
+  settled: OpenLine[]; // the round before that, which came out at zero
 };
 
 /** Balance per person in the "Owed to me" account(s). */
@@ -182,17 +186,19 @@ export function owedByPerson(entries: Entry[], receivableIds: number[]): PersonB
   for (const e of entries) {
     if (e.account_id === null || !ids.has(e.account_id) || !e.counterparty) continue;
     const key = personKey(e.counterparty);
-    const cur = map.get(key) ?? { key, name: cleanName(e.counterparty), balance: 0, lastDate: e.entry_date, count: 0, lastCategoryId: null, lines: [] };
+    const cur = map.get(key) ?? { key, name: cleanName(e.counterparty), balance: 0, lastDate: e.entry_date, count: 0, lastCategoryId: null, lines: [], settled: [] };
     const bill = e.link_id && e.kind === "transfer" && e.amount > 0 ? bills.get(e.link_id) : undefined;
     cur.balance = round2(cur.balance + e.amount);
     cur.count += 1;
     if (e.entry_date >= cur.lastDate) cur.lastDate = e.entry_date;
     if (bill) cur.lastCategoryId = bill.category_id;
     const label = e.kind !== "transfer" ? e.item : bill ? bill.item : e.amount > 0 && e.item.startsWith("Paid for ") ? e.item.split(" · ").slice(1).join(" · ") || e.item : e.amount > 0 ? "You paid back" : "Paid back";
-    cur.lines.push({ date: e.entry_date, label, amount: e.amount, ...(bill && e.note && e.note !== bill.note ? { detail: e.note } : {}) });
-    if (Math.abs(cur.balance) < 0.005) cur.lines = []; // settled: start again
-    // Paid more than they owed: only the credit matters from here on.
-    else if (cur.balance < 0) cur.lines = [{ date: e.entry_date, label: "Paid extra", amount: cur.balance }];
+    const by = e.kind === "transfer" ? (e.amount > 0 ? "you" : "them") : e.is_income || e.amount > 0 || e.item.startsWith("Let go · ") ? null : "them";
+    cur.lines.push({ date: e.entry_date, label, amount: e.amount, by, after: cur.balance, ...(bill && e.note && e.note !== bill.note ? { detail: e.note } : {}) });
+    if (Math.abs(cur.balance) < 0.005) {
+      cur.settled = cur.lines; // settled: start again
+      cur.lines = [];
+    }
     map.set(key, cur);
   }
   return [...map.values()].sort((a, b) => b.balance - a.balance || a.name.localeCompare(b.name));
